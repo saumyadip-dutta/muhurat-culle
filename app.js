@@ -134,10 +134,11 @@
 
     const hasSubject = (item.faceCount || 0) > 0 && typeof item.subjectSharp === 'number';
     const sharpnessToCheck = hasSubject
-      ? Math.max(item.sharp, item.subjectSharp * 1.15, item.effectiveSharp || 0)
+      ? Math.max(item.sharp, item.subjectSharp * 1.25, item.effectiveSharp || 0)
       : Math.max(item.sharp, item.effectiveSharp || 0);
 
-    if (item.offFocus || sharpnessToCheck < blurLimit) return 'blur';
+    if (sharpnessToCheck < blurLimit) return 'blur';
+    if (item.offFocus && !hasSubject && item.sharp < blurLimit * 1.2) return 'blur';
     return 'good';
   }
 
@@ -198,7 +199,10 @@
     img.alt = item.name;
     img.loading = 'lazy';
     img.decoding = 'async';
-    img.addEventListener('click', () => openViewer(items.indexOf(item)));
+    img.addEventListener('click', () => {
+      const idx = items.indexOf(item);
+      if (idx !== -1) openViewer(idx);
+    });
 
     const meta = document.createElement('div');
     meta.className = 'meta';
