@@ -3,7 +3,7 @@
     auth: 'muhurat_culler_auth_v1',
     pass: 'muhurat_culler_pass_v1',
     defaults: 'muhurat_culler_defaults_v1',
-    limits: 'muhurat_culler_limits_v1' // per-machine Blur & Dark values (survives Lock / Logout)
+    limits: 'muhurat_culler_limits_v1'
   };
 
   const DEFAULT_PASS = 'muhurat123';
@@ -47,6 +47,12 @@
   let activeFilter = 'all';
   let viewerIndex = -1;
   let busyCount = 0;
+  let totalBatch = 0;
+  let doneBatch = 0;
+
+  let renderRafId = 0;
+  let lastRenderTime = 0;
+  const filterButtons = new Map();
 
   function clamp(val, min, max, fallback) {
     const n = Number(val);
@@ -78,7 +84,6 @@
     };
   }
 
-  // Machine-specific saved limits: never cleared on Lock or Forget login
   function getMachineLimits() {
     const base = getAdminDefaults();
     const saved = readJSON(STORAGE.limits, null);
@@ -130,13 +135,8 @@
     return 'good';
   }
 
-  function renderFilters() {
-    const counts = { all: items.length, good: 0, eyes: 0, blur: 0, dark: 0, removed: 0 };
-    for (const item of items) {
-      const cat = classifyItem(item);
-      counts[cat] = (counts[cat] || 0) + 1;
-    }
-
+  function ensureFilterButtons() {
+    if (filterButtons.size) return;
     const defs = [
       ['all', 'All'],
       ['good', 'Good'],
@@ -145,77 +145,156 @@
       ['dark', 'Dark'],
       ['removed', 'Removed']
     ];
-
     filtersNav.innerHTML = '';
     for (const [key, label] of defs) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'btn' + (activeFilter === key ? ' active' : '');
-      btn.textContent = `${label} (${counts[key] || 0})`;
+      btn.className = 'btn';
+      btn.dataset.label = label;
       btn.addEventListener('click', () => {
         activeFilter = key;
-        render();
+        renderNow();
       });
       filtersNav.appendChild(btn);
+      filterButtons.set(key, btn);
     }
+  }
 
+  function renderFilters(counts) {
+    ensureFilterButtons();
+    for (const [key, btn] of filterButtons.entries()) {
+      btn.textContent = `${btn.dataset.label} (${counts[key] || 0})`;
+      btn.classList.toggle('active', activeFilter === key);
+    }
     zipBtn.disabled = counts.good === 0 || busyCount > 0;
   }
 
-  function render() {
-    renderFilters();
-    const visible = items.filter(it => activeFilter === 'all' || classifyItem(it) === activeFilter);
-    gridEl.innerHTML = '';
-
-    for (const item of visible) {
-      const idx = items.indexOf(item);
-      const cat = classifyItem(item);
-      const card = document.createElement('article');
-      card.className = `card tag-${cat}`;
-
-      const img = document.createElement('img');
-      img.src = item.url;
-      img.alt = item.name;
-      img.loading = 'lazy';
-      img.addEventListener('click', () => openViewer(idx));
-
-      const meta = document.createElement('div');
-      meta.className = 'meta';
-      meta.innerHTML = `
-        <strong title="${item.name}">${item.name}</strong>
-        <span>${cat.toUpperCase()} · sharp ${Math.round(item.sharp)} · focus ${item.focusScore}% · bright ${Math.round(item.bright)}</span>
-      `;
-
-      const actions = document.createElement('div');
-      actions.className = 'actions';
-
-      const makeBtn = (label, fn) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'btn sm';
-        b.textContent = label;
-        b.addEventListener('click', fn);
-        return b;
-      };
-
-      actions.append(
-        makeBtn('Good', () => { item.manual = 'good'; item.removed = false; render(); }),
-        makeBtn('Eyes', () => { item.manual = 'eyes'; item.removed = false; render(); }),
-        makeBtn('Remove', () => { item.removed = !item.removed; render(); })
-      );
-
-      card.append(img, meta, actions);
-      gridEl.appendChild(card);
-    }
-
+  function updateStatus(counts) {
     const limits = getMachineLimits();
     if (busyCount > 0) {
-      statusEl.textContent = `Analyzing ${busyCount} photo(s)... Saved limits on this machine: Blur ${limits.blur}, Dark ${limits.dark}.`;
+      const done = Math.min(totalBatch, doneBatch);
+      statusEl.textContent = `Analyzing ${done}/${totalBatch} photo(s) (${busyCount} active) · Saved limits: Blur ${limits.blur}, Dark ${limits.dark}.`;
     } else if (!items.length) {
       statusEl.textContent = `Drop photos here, or use the buttons above. Nothing is uploaded. Saved limits: Blur ${limits.blur}, Dark ${limits.dark}.`;
     } else {
-      statusEl.textContent = `${items.length} photo(s) loaded · Saved limits: Blur ${limits.blur}, Dark ${limits.dark}.`;
+      statusEl.textContent = `${items.length} photo(s) loaded (Good: ${counts.good}, Eyes: ${counts.eyes}, Blur: ${counts.blur}, Dark: ${counts.dark}) · Saved limits: Blur ${limits.blur}, Dark ${limits.dark}.`;
     }
+  }
+
+  function buildCard(item) {
+    const cat = classifyItem(item);
+    const card = document.createElement('article');
+    card.className = `card tag-${cat}`;
+    item.el = card;
+    item.lastCat = cat;
+
+    const img = document.createElement('img');
+    img.src = item.url;
+    img.alt = item.name;
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.addEventListener('click', () => openViewer(items.indexOf(item)));
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const titleEl = document.createElement('strong');
+    titleEl.title = item.name;
+    titleEl.textContent = item.name;
+
+    const statsEl = document.createElement('span');
+    item.statsEl = statsEl;
+    meta.append(titleEl, statsEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+
+    const makeBtn = (label, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn sm';
+      b.textContent = label;
+      b.addEventListener('click', fn);
+      return b;
+    };
+
+    actions.append(
+      makeBtn('Good', () => { item.manual = 'good'; item.removed = false; updateCard(item); renderCountsOnly(); }),
+      makeBtn('Eyes', () => { item.manual = 'eyes'; item.removed = false; updateCard(item); renderCountsOnly(); }),
+      makeBtn('Remove', () => { item.removed = !item.removed; updateCard(item); renderCountsOnly(); })
+    );
+
+    card.append(img, meta, actions);
+    updateCard(item);
+    return card;
+  }
+
+  function updateCard(item) {
+    const cat = classifyItem(item);
+    item.lastCat = cat;
+    if (item.el) {
+      item.el.className = `card tag-${cat}`;
+    }
+    if (item.statsEl) {
+      item.statsEl.textContent = `${cat.toUpperCase()} · sharp ${Math.round(item.sharp)} · focus ${item.focusScore}% · bright ${Math.round(item.bright)}`;
+    }
+  }
+
+  function computeCounts() {
+    const counts = { all: items.length, good: 0, eyes: 0, blur: 0, dark: 0, removed: 0 };
+    for (const item of items) {
+      const cat = classifyItem(item);
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return counts;
+  }
+
+  function renderCountsOnly() {
+    const counts = computeCounts();
+    renderFilters(counts);
+    updateStatus(counts);
+  }
+
+  function renderNow() {
+    renderRafId = 0;
+    lastRenderTime = performance.now();
+
+    const counts = computeCounts();
+    renderFilters(counts);
+    updateStatus(counts);
+
+    const frag = document.createDocumentFragment();
+    for (const item of items) {
+      const cat = classifyItem(item);
+      const visible = activeFilter === 'all' || cat === activeFilter;
+      if (!visible) continue;
+
+      const card = item.el || buildCard(item);
+      updateCard(item);
+      frag.appendChild(card);
+    }
+
+    gridEl.replaceChildren(frag);
+  }
+
+  // Throttle re-renders during upload so the screen never black-blinks
+  function scheduleRender(force = false) {
+    if (force) {
+      if (renderRafId) {
+        cancelAnimationFrame(renderRafId);
+        renderRafId = 0;
+      }
+      renderNow();
+      return;
+    }
+    if (renderRafId) return;
+    renderRafId = requestAnimationFrame(() => {
+      const now = performance.now();
+      if (busyCount > 0 && now - lastRenderTime < 140) {
+        renderRafId = requestAnimationFrame(renderNow);
+        return;
+      }
+      renderNow();
+    });
   }
 
   async function detectEyesProblem(canvas) {
@@ -246,7 +325,8 @@
 
   async function analyzeFile(file) {
     busyCount++;
-    render();
+    scheduleRender(false);
+
     let bitmap = null;
     try {
       bitmap = await createImageBitmap(file);
@@ -256,11 +336,7 @@
         ? analyze(imgData.data, analysisCanvas.width, analysisCanvas.height)
         : { bright: 128, sharp: 300, offFocus: false, focusScore: 100 };
 
-      const eyeSource = Math.max(bitmap.width, bitmap.height) > 1200
-        ? makeScaledCanvas(bitmap, 1600).canvas
-        : analysisCanvas;
-
-      const eyeInfo = await detectEyesProblem(eyeSource);
+      const eyeInfo = await detectEyesProblem(analysisCanvas);
       const url = URL.createObjectURL(file);
 
       items.push({
@@ -275,21 +351,48 @@
         eyesClosed: eyeInfo.eyesClosed,
         eyeEngine: eyeInfo.eyeEngine,
         manual: null,
-        removed: false
+        removed: false,
+        el: null,
+        statsEl: null
       });
     } catch (err) {
       console.warn('Failed to analyze file:', file.name, err);
     } finally {
       if (bitmap && typeof bitmap.close === 'function') bitmap.close();
       busyCount = Math.max(0, busyCount - 1);
-      render();
+      doneBatch++;
+      scheduleRender(busyCount === 0);
     }
   }
 
   async function handleFiles(fileList) {
-    const list = Array.from(fileList || []).filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name));
-    for (const file of list) {
-      await analyzeFile(file);
+    const list = Array.from(fileList || []).filter(
+      f => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name)
+    );
+    if (!list.length) return;
+
+    totalBatch += list.length;
+    scheduleRender(true);
+
+    // Small concurrency (2) prevents GPU/main-thread freeze on large wedding batches
+    const concurrency = 2;
+    let cursor = 0;
+
+    async function worker() {
+      while (cursor < list.length) {
+        const file = list[cursor++];
+        await analyzeFile(file);
+      }
+    }
+
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, list.length) }, () => worker())
+    );
+
+    if (busyCount === 0) {
+      totalBatch = 0;
+      doneBatch = 0;
+      scheduleRender(true);
     }
   }
 
@@ -307,13 +410,10 @@
   function setManualInViewer(mode) {
     if (viewerIndex < 0 || viewerIndex >= items.length) return;
     const item = items[viewerIndex];
-    if (mode === 'remove') {
-      item.removed = !item.removed;
-    } else {
-      item.manual = mode;
-      item.removed = false;
-    }
-    render();
+    if (mode === 'remove') item.removed = !item.removed;
+    else { item.manual = mode; item.removed = false; }
+    updateCard(item);
+    renderCountsOnly();
     openViewer(viewerIndex);
   }
 
@@ -345,13 +445,15 @@
   blurInput.addEventListener('input', () => {
     syncSliderOutputs();
     saveMachineLimits(blurInput.value, darkInput.value);
-    render();
+    for (const it of items) updateCard(it);
+    renderCountsOnly();
   });
 
   darkInput.addEventListener('input', () => {
     syncSliderOutputs();
     saveMachineLimits(blurInput.value, darkInput.value);
-    render();
+    for (const it of items) updateCard(it);
+    renderCountsOnly();
   });
 
   filesInput.addEventListener('change', () => { handleFiles(filesInput.files); filesInput.value = ''; });
@@ -368,7 +470,7 @@
     for (const it of items) URL.revokeObjectURL(it.url);
     items = [];
     viewerIndex = -1;
-    render();
+    scheduleRender(true);
   });
 
   zipBtn.addEventListener('click', async () => {
@@ -377,9 +479,7 @@
     if (!goodItems.length) return;
     zipBtn.disabled = true;
     const zip = new JSZip();
-    for (const it of goodItems) {
-      zip.file(it.name, it.file);
-    }
+    for (const it of goodItems) zip.file(it.name, it.file);
     const blob = await zip.generateAsync({ type: 'blob' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -393,7 +493,7 @@
     gate.hidden = true;
     appEl.hidden = false;
     applyMachineLimitsToUI();
-    render();
+    scheduleRender(true);
   }
 
   function showGate(clearAuth = false) {
@@ -414,7 +514,6 @@
     }
   });
 
-  // Lock & Forget login ONLY clear auth — they intentionally preserve STORAGE.limits
   lockBtn.addEventListener('click', () => showGate(false));
   adminLogoutBtn.addEventListener('click', () => {
     adminModal.close();
@@ -435,10 +534,10 @@
       dark: clamp(defDarkInput.value, 0, 120, DEFAULT_LIMITS.dark)
     };
     writeJSON(STORAGE.defaults, nextDefaults);
-    // Also update current machine's saved limits to the newly saved defaults
     saveMachineLimits(nextDefaults.blur, nextDefaults.dark);
     applyMachineLimitsToUI();
-    render();
+    for (const it of items) updateCard(it);
+    renderCountsOnly();
     adminModal.close();
   });
 
