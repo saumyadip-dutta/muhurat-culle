@@ -93,16 +93,16 @@ function analyze(data, w, h, subjectBoxes) {
         bestSubject = metrics;
       }
     }
-    if (bestSubject) {
-      subjectSharp = bestSubject.sharp;
-    }
   }
 
   const hasSubject = bestSubject !== null && bestSubject.sampled >= 8;
   const active = hasSubject ? bestSubject : full;
 
-  // In bokeh portraits, subjectSharp can be higher than full-frame sharp
-  const effectiveSharp = hasSubject ? Math.max(sharp, subjectSharp * 1.15) : sharp;
+  if (hasSubject) {
+    subjectSharp = bestSubject.sharp;
+  }
+
+  const effectiveSharp = hasSubject ? Math.max(sharp, subjectSharp) : sharp;
   const focusScore = active.focusScore;
 
   // Catch low-contrast night/soft frames, out-of-focus edges, and shallow focus-score drops
@@ -120,3 +120,5 @@ function analyze(data, w, h, subjectBoxes) {
     focusScore
   };
 }
+
+window.analyze = analyze;
