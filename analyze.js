@@ -40,7 +40,7 @@ function analyze(data, w, h) {
       const gyWide = Math.abs(lum[idx + w * 2] - lum[idx - w * 2]) * 0.25;
       const gWide = Math.hypot(gxWide, gyWide);
 
-      if (gWide > 6) {
+      if (gWide > 5) {
         sampled++;
         if (g >= gWide * 0.92) crispEdges++;
       }
@@ -51,12 +51,13 @@ function analyze(data, w, h) {
   const sharp = lapCount ? Math.max(0, lapSq / lapCount - meanLap * meanLap) : 0;
   const meanGrad = lapCount ? gradSum / lapCount : 0;
   const crispRatio = sampled ? crispEdges / sampled : 1;
-
-  // Catch both low-contrast soft frames and out-of-focus edges
-  const offFocus =
-    (sharp < 180 && meanGrad < 12) ||
-    (sampled >= 25 && crispRatio < 0.55 && sharp < 360);
-
   const focusScore = +(crispRatio * 100).toFixed(1);
+
+  // Catch low-contrast night/soft frames, out-of-focus edges, and shallow focus-score drops
+  const offFocus =
+    (sharp < 240 && meanGrad < 14) ||
+    (sampled >= 15 && crispRatio < 0.68 && sharp < 550) ||
+    (focusScore < 62 && sharp < 450);
+
   return { bright, sharp, offFocus, focusScore };
 }
