@@ -48,17 +48,32 @@ const label = p => {
 const status = text => { const el = $('status'); if (el) el.textContent = text; };
 
 async function sha256(text) {
-  const buf = new TextEncoder().encode(text);
-  const hash = await crypto.subtle.digest('SHA-256', buf);
-  return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('');
+  if (window.crypto && crypto.subtle) {
+    const buf = new TextEncoder().encode(text);
+    const hash = await crypto.subtle.digest('SHA-256', buf);
+    return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Fallback FNV-1a hash when crypto.subtle is unavailable
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return 'fnv1a_' + (h >>> 0).toString(16);
 }
 
 function applyGate() {
-  $('gate').hidden = isAuthed;
-  $('app').hidden = !isAuthed;
+  if ($('gate')) $('gate').hidden = isAuthed;
+  if ($('app')) $('app').hidden = !isAuthed;
 }
 
 async function initAuthAndDefaults() {
+  const params = new URLSearchParams(location.search);
+  if (params.get('reset') === '1') {
+    localStorage.removeItem(ADMIN_PASS_HASH_KEY);
+    localStorage.removeItem(ADMIN_AUTH_KEY);
+  }
+
   if (!localStorage.getItem(ADMIN_PASS_HASH_KEY)) {
     localStorage.setItem(ADMIN_PASS_HASH_KEY, await sha256(DEFAULT_ADMIN_PASS));
   }
@@ -68,10 +83,11 @@ async function initAuthAndDefaults() {
 
   const savedBlur = localStorage.getItem(DEF_BLUR_KEY);
   const savedDark = localStorage.getItem(DEF_DARK_KEY);
-  if (savedBlur !== null) $('blur').value = savedBlur;
-  if (savedDark !== null) $('dark').value = savedDark;
+  if (savedBlur !== null && $('blur')) $('blur').value = savedBlur;
+  if (savedDark !== null && $('dark')) $('dark').value = savedDark;
 
   applyGate();
+  if (isAuthed) render();
 }
 
 async function handleGateSubmit(e) {
@@ -83,17 +99,17 @@ async function handleGateSubmit(e) {
     localStorage.setItem(ADMIN_AUTH_KEY, hash);
     isAuthed = true;
     $('gatePass').value = '';
-    $('gateError').textContent = '';
+    if ($('gateError')) $('gateError').textContent = '';
     applyGate();
     render();
-  } else {
-    $('gateError').textContent = 'Incorrect password.';
+  } else if ($('gateError')) {
+    $('gateError').textContent = 'Incorrect password. Use ?reset=1 in URL to reset.';
   }
 }
 
 function lockSession() {
-  if ($('viewer').open) $('viewer').close();
-  if ($('adminModal').open) $('adminModal').close();
+  if ($('viewer')?.open) $('viewer').close();
+  if ($('adminModal')?.open) $('adminModal').close();
   isAuthed = false;
   applyGate();
 }
@@ -342,18 +358,21 @@ async function downloadZip() {
   }
 }
 
-$('gateForm').onsubmit = handleGateSubmit;
-$('lockBtn').onclick = lockSession;
-$('adminBtn').onclick = openAdminModal;
-$('saveAdminDefaults').onclick = saveAdminDefaults;
-$('changeAdminPass').onclick = changeAdminPass;
-$('adminLogout').onclick = forgetLogin;
-$('closeAdmin').onclick = () => $('adminModal').close();
+if ($('gateForm')) $('gateForm').onsubmit = handleGateSubmit;
+if ($('lockBtn')) $('lockBtn').onclick = lockSession;
+if ($('adminBtn')) $('adminBtn').onclick = openAdminModal;
+if ($('saveAdminDefaults')) $('saveAdminDefaults').onclick = saveAdminDefaults;
+if ($('changeAdminPass')) $('changeAdminPass').onclick = changeAdminPass;
+if ($('adminLogout')) $('adminLogout').onclick = forgetLogin;
+if ($('closeAdmin')) $('closeAdmin').onclick = () => $('adminModal')?.close();
 
-for (const id of ['files', 'folder']) $(id).onchange = e => { add(e.target.files); e.target.value = ''; };
-$('blur').oninput = $('dark').oninput = render;
-$('zip').onclick = downloadZip;
-$('clear').onclick = () => {
+for (const id of ['files', 'folder']) {
+  if ($(id)) $(id).onchange = e => { add(e.target.files); e.target.value = ''; };
+}
+if ($('blur')) $('blur').oninput = render;
+if ($('dark')) $('dark').oninput = render;
+if ($('zip')) $('zip').onclick = downloadZip;
+if ($('clear')) $('clear').onclick = () => {
   generation++;
   uploadQueue = [];
   pending = 0;
@@ -366,13 +385,13 @@ $('clear').onclick = () => {
 
 document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => { e.preventDefault(); add(e.dataTransfer.files); });
-$('viewer').onclick = e => { if (e.target.dataset.act) act(e.target.dataset.act); };
+if ($('viewer')) $('viewer').onclick = e => { if (e.target.dataset.act) act(e.target.dataset.act); };
 
 document.addEventListener('keydown', e => {
-  if (!$('viewer').open || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!$('viewer')?.open || e.ctrlKey || e.metaKey || e.altKey) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const name = { ArrowLeft: 'prev', ArrowRight: 'next', k: 'good', b: 'blur', d: 'dark', x: 'remove', Delete: 'remove' }[key];
   if (name) { e.preventDefault(); act(name); }
 });
 
-initAuthAndDefaults().then(render);
+initAuthAndDefaults();
