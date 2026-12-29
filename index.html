@@ -13,6 +13,7 @@
   <label class="btn">Add folder<input id="folder" type="file" webkitdirectory multiple hidden></label>
   <button id="zip" class="btn primary" disabled>Download good photos (ZIP)</button>
   <button id="clear" class="btn">Clear all</button>
+  <button id="adminBtn" class="btn" type="button">Admin</button>
 </header>
 <section class="controls">
   <label>Blur limit <output id="blurOut"></output><input id="blur" type="range" min="0" max="600" value="60"></label>
@@ -21,17 +22,45 @@
 </section>
 <p id="status" role="status">Drop photos here, or use the buttons above. Nothing is uploaded.</p>
 <main id="grid"></main>
+
 <dialog id="viewer">
   <img id="big" alt="">
   <p id="info"></p>
   <div class="row">
-    <button class="btn" data-act="prev">Previous (←)</button>
-    <button class="btn" data-act="keep">Mark good (K)</button>
-    <button class="btn danger" data-act="remove">Remove / restore (X)</button>
-    <button class="btn" data-act="next">Next (→)</button>
-    <button class="btn" data-act="close">Close (Esc)</button>
+    <button class="btn" type="button" data-act="prev">Previous (←)</button>
+    <button class="btn" type="button" data-act="keep">Mark good (K)</button>
+    <button class="btn danger" type="button" data-act="remove">Remove / restore (X)</button>
+    <button class="btn" type="button" data-act="next">Next (→)</button>
+    <button class="btn" type="button" data-act="close">Close (Esc)</button>
   </div>
 </dialog>
+
+<dialog id="adminModal">
+  <form id="adminLoginForm" method="dialog">
+    <h2>Admin Panel</h2>
+    <div id="adminLoginBox">
+      <label for="adminPass">Password</label>
+      <input id="adminPass" type="password" placeholder="Enter admin password" autocomplete="current-password" required>
+      <div class="row">
+        <button class="btn primary" type="submit">Unlock &amp; remember</button>
+        <button id="closeAdmin" class="btn" type="button">Close</button>
+      </div>
+    </div>
+    <div id="adminPanelBox" hidden>
+      <p>Browser remembers your admin login.</p>
+      <label>Default Blur limit <input id="defBlur" type="number" min="0" max="600"></label>
+      <label>Default Dark limit <input id="defDark" type="number" min="0" max="120"></label>
+      <button id="saveAdminDefaults" class="btn primary" type="button">Save defaults</button>
+      <label>New password <input id="newAdminPass" type="password" placeholder="Min 4 characters" autocomplete="new-password"></label>
+      <button id="changeAdminPass" class="btn" type="button">Update password</button>
+      <div class="row">
+        <button id="adminLogout" class="btn danger" type="button">Lock / Logout</button>
+        <button class="btn" type="button" onclick="document.getElementById('adminModal').close()">Close</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="analyze.js"></script>
 <script src="app.js"></script>
