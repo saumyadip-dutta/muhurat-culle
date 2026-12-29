@@ -7,11 +7,7 @@
   --line: #2f3b4f;
   --accent: #3b82f6;
   --accent-hover: #2563eb;
-  --good: #22c55e;
-  --eyes: #f59e0b;
-  --blur: #38bdf8;
-  --dark: #a855f7;
-  --removed: #ef4444;
+  --danger: #ef4444;
 }
 
 * {
@@ -32,7 +28,7 @@ body {
   display: none !important;
 }
 
-/* Password Gate */
+/* Gate */
 .gate {
   min-height: 100vh;
   display: flex;
@@ -43,41 +39,41 @@ body {
 
 .gate-card {
   width: 100%;
-  max-width: 380px;
+  max-width: 390px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 24px;
-}
-
-.gate-card h1,
-.gate-card h2 {
-  margin: 0 0 6px;
-  font-size: 20px;
-}
-
-.gate-card p {
-  margin: 0 0 14px;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.gate-form {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+.gate-brand {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 2px;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.gate-card h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.gate-sub {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.gate-card label {
   font-size: 12px;
   color: var(--muted);
 }
 
 input[type="password"],
-input[type="text"],
 input[type="number"] {
   width: 100%;
   background: var(--bg);
@@ -88,60 +84,35 @@ input[type="number"] {
   font-size: 14px;
 }
 
-.error-text {
+.gate-error {
   min-height: 18px;
+  margin: 0;
   font-size: 12px;
   color: #fca5a5;
-  margin-top: 6px;
 }
 
-/* App Shell */
-.app {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
-
-.topbar {
+/* Header */
+header {
   position: sticky;
   top: 0;
   z-index: 20;
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   padding: 12px 16px;
   background: rgba(15, 19, 26, 0.96);
   border-bottom: 1px solid var(--line);
   backdrop-filter: blur(8px);
 }
 
-.topbar-row,
-.controls,
-.sliders {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.brand {
-  font-weight: 700;
+header h1 {
+  margin: 0 8px 0 0;
   font-size: 18px;
-  margin-right: 8px;
   white-space: nowrap;
 }
 
-/* Hide raw file inputs inside label.btn if present */
-label.btn {
-  position: relative;
-  overflow: hidden;
-  cursor: pointer;
-}
-
-label.btn input[type="file"] {
-  display: none;
-}
-
+/* Buttons */
 .btn {
   appearance: none;
   border: 1px solid var(--line);
@@ -157,7 +128,6 @@ label.btn input[type="file"] {
   justify-content: center;
   gap: 6px;
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .btn:hover:not(:disabled) {
@@ -165,16 +135,7 @@ label.btn input[type="file"] {
   border-color: #495a77;
 }
 
-.btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-.btn.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-
+.btn.primary,
 .btn.active {
   background: var(--accent);
   border-color: var(--accent);
@@ -182,7 +143,7 @@ label.btn input[type="file"] {
 }
 
 .btn.danger {
-  border-color: rgba(239, 68, 68, 0.55);
+  border-color: rgba(239, 68, 68, 0.6);
   color: #fca5a5;
 }
 
@@ -197,43 +158,55 @@ label.btn input[type="file"] {
   cursor: not-allowed;
 }
 
-/* Sliders */
-.sliders label {
+/* Controls & Filters */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px 0;
+}
+
+.controls label {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: var(--text);
+  color: var(--muted);
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 5px 10px;
-  white-space: nowrap;
+  padding: 6px 10px;
 }
 
-.sliders input[type="range"] {
+.controls output {
+  color: var(--text);
+  font-weight: 600;
+  min-width: 28px;
+  text-align: right;
+}
+
+.controls input[type="range"] {
   width: 110px;
   accent-color: var(--accent);
-  cursor: pointer;
 }
 
-/* Filter Bar */
-.filters {
+#filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px 0;
+  gap: 6px;
+  margin-left: auto;
 }
 
-.status {
+#status {
+  margin: 0;
   padding: 10px 16px;
   font-size: 13px;
   color: var(--muted);
 }
 
-/* Compact Thumbnail Grid */
-.grid {
+/* Thumbnail Grid */
+#grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 12px;
@@ -264,10 +237,7 @@ label.btn input[type="file"] {
 .card.tag-eyes { border-color: rgba(245, 158, 11, 0.75); }
 .card.tag-blur { border-color: rgba(56, 189, 248, 0.75); }
 .card.tag-dark { border-color: rgba(168, 85, 247, 0.75); }
-.card.tag-removed {
-  opacity: 0.55;
-  border-color: rgba(239, 68, 68, 0.8);
-}
+.card.tag-removed { opacity: 0.55; border-color: rgba(239, 68, 68, 0.8); }
 
 .meta {
   padding: 8px 10px 6px;
@@ -313,69 +283,56 @@ dialog::backdrop {
   background: rgba(0, 0, 0, 0.78);
 }
 
-.modal-card {
-  max-width: 440px;
-  width: 100%;
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 14px;
-}
-
-.modal-header h3 {
-  margin: 0;
-  font-size: 17px;
-}
-
-.modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.modal-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.modal-footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.viewer-img {
+#big {
   display: block;
   max-width: 100%;
-  max-height: 72vh;
+  max-height: 70vh;
   margin: 0 auto 12px;
   object-fit: contain;
   background: #0b0e14;
   border-radius: 8px;
 }
 
-.viewer-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+#info {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--muted);
 }
 
-.viewer-actions {
+#adminForm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 420px;
+  margin: 0 auto;
+}
+
+#adminForm h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+#adminForm label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
+  align-items: center;
 }
 
 @media (max-width: 640px) {
-  .grid {
+  #filters {
+    margin-left: 0;
+  }
+
+  #grid {
     grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
     gap: 9px;
     padding: 0 12px 24px;
@@ -383,13 +340,5 @@ dialog::backdrop {
 
   .card img {
     height: 112px;
-  }
-
-  .sliders input[type="range"] {
-    width: 80px;
-  }
-
-  .modal-row {
-    grid-template-columns: 1fr;
   }
 }
