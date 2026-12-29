@@ -72,42 +72,104 @@
   import { FaceLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm';
 
   let landmarkerPromise = null;
+  let activeDelegate = 'GPU';
+
+  async function createWithDelegate(vision, delegate) {
+    const lm = await FaceLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+        delegate
+      },
+      runningMode: 'IMAGE',
+      numFaces: 16,
+      outputFaceBlendshapes: true
+    });
+    activeDelegate = delegate;
+    return lm;
+  }
+
   async function getLandmarker() {
     if (!landmarkerPromise) {
       landmarkerPromise = (async () => {
         const vision = await FilesetResolver.forVisionTasks(
           'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
         );
-        return FaceLandmarker.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
-            delegate: 'GPU'
-          },
-          runningMode: 'IMAGE',
-          numFaces: 12,
-          outputFaceBlendshapes: true
-        });
+        try {
+          return await createWithDelegate(vision, 'GPU');
+        } catch {
+          return await createWithDelegate(vision, 'CPU');
+        }
       })();
     }
     return landmarkerPromise;
+  }
+
+  function dist(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function eyeEAR(lm, upperIdx, lowerIdx, outerIdx, innerIdx) {
+    const v1 = dist(lm[upperIdx[0]], lm[lowerIdx[0]]);
+    const v2 = dist(lm[upperIdx[1]], lm[lowerIdx[1]]);
+    const h = dist(lm[outerIdx], lm[innerIdx]);
+    if (!h) return 1;
+    return (v1 + v2) / (2 * h);
+  }
+
+  function isFaceEyesClosed(landmarks, blend) {
+    let blinkClosed = false;
+    let maxBlink = 0;
+
+    if (blend?.categories?.length) {
+      const map = Object.fromEntries(blend.categories.map(c => [c.categoryName, c.score]));
+      const l = map.eyeBlinkLeft ?? 0;
+      const r = map.eyeBlinkRight ?? 0;
+      maxBlink = Math.max(l, r);
+      if ((l >= 0.40 && r >= 0.40) || maxBlink >= 0.72) {
+        blinkClosed = true;
+      }
+    }
+
+    let earClosed = false;
+    if (landmarks && landmarks.length >= 468) {
+      const leftEAR = eyeEAR(landmarks, [159, 158], [145, 153], 33, 133);
+      const rightEAR = eyeEAR(landmarks, [386, 385], [374, 380], 263, 362);
+
+      const bothClosed = leftEAR < 0.175 && rightEAR < 0.175;
+      const oneVeryClosed = Math.min(leftEAR, rightEAR) < 0.12 && Math.max(leftEAR, rightEAR) < 0.21;
+      if (bothClosed || oneVeryClosed) earClosed = true;
+    }
+
+    return earClosed || (blinkClosed && maxBlink >= 0.55);
   }
 
   window.detectEyesWithMediaPipe = async function (canvas) {
     try {
       const lm = await getLandmarker();
       const res = lm.detect(canvas);
-      const faces = res.faceLandmarks?.length || 0;
-      if (!faces) return { faceCount: 0, eyesClosed: false };
+      const allLandmarks = res.faceLandmarks || [];
+      const allBlends = res.faceBlendshapes || [];
+      const faceCount = allLandmarks.length;
 
-      let eyesClosed = false;
-      for (const blend of res.faceBlendshapes || []) {
-        const map = Object.fromEntries(blend.categories.map(c => [c.categoryName, c.score]));
-        const left = map.eyeBlinkLeft ?? 0;
-        const right = map.eyeBlinkRight ?? 0;
-        if (left > 0.48 && right > 0.48) eyesClosed = true;
+      if (!faceCount) {
+        return { faceCount: 0, closedFaces: 0, eyesClosed: false, engine: `mp-${activeDelegate.toLowerCase()}` };
       }
-      return { faceCount: faces, eyesClosed };
-    } catch {
+
+      let closedFaces = 0;
+      for (let i = 0; i < faceCount; i++) {
+        if (isFaceEyesClosed(allLandmarks[i], allBlends[i])) {
+          closedFaces++;
+        }
+      }
+
+      return {
+        faceCount,
+        closedFaces,
+        eyesClosed: closedFaces > 0,
+        engine: `mp-${activeDelegate.toLowerCase()}`
+      };
+    } catch (err) {
+      console.warn('MediaPipe eye check failed:', err);
       return null;
     }
   };
