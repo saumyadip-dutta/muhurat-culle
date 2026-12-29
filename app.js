@@ -130,8 +130,14 @@
     const darkLimit = clamp(darkInput.value, 0, 120, DEFAULT_LIMITS.dark);
 
     if (item.eyesClosed) return 'eyes';
-    if (item.offFocus || item.sharp < blurLimit) return 'blur';
     if (item.bright < darkLimit) return 'dark';
+
+    const hasSubject = (item.faceCount || 0) > 0 && typeof item.subjectSharp === 'number';
+    const sharpnessToCheck = hasSubject
+      ? Math.max(item.sharp, item.subjectSharp * 1.15, item.effectiveSharp || 0)
+      : Math.max(item.sharp, item.effectiveSharp || 0);
+
+    if (item.offFocus || sharpnessToCheck < blurLimit) return 'blur';
     return 'good';
   }
 
@@ -186,7 +192,6 @@
     const card = document.createElement('article');
     card.className = `card tag-${cat}`;
     item.el = card;
-    item.lastCat = cat;
 
     const img = document.createElement('img');
     img.src = item.url;
@@ -230,12 +235,12 @@
 
   function updateCard(item) {
     const cat = classifyItem(item);
-    item.lastCat = cat;
     if (item.el) {
       item.el.className = `card tag-${cat}`;
     }
     if (item.statsEl) {
-      item.statsEl.textContent = `${cat.toUpperCase()} · sharp ${Math.round(item.sharp)} · focus ${item.focusScore}% · bright ${Math.round(item.bright)}`;
+      const subjPart = typeof item.subjectSharp === 'number' ? ` · subj ${Math.round(item.subjectSharp)}` : '';
+      item.statsEl.textContent = `${cat.toUpperCase()} · sharp ${Math.round(item.sharp)}${subjPart} · focus ${item.focusScore}% · bright ${Math.round(item.bright)}`;
     }
   }
 
@@ -276,7 +281,6 @@
     gridEl.replaceChildren(frag);
   }
 
-  // Throttle re-renders during upload so the screen never black-blinks
   function scheduleRender(force = false) {
     if (force) {
       if (renderRafId) {
@@ -304,11 +308,12 @@
         return {
           faceCount: mp.faceCount || 0,
           eyesClosed: Boolean(mp.eyesClosed),
+          subjectBoxes: Array.isArray(mp.subjectBoxes) ? mp.subjectBoxes : [],
           eyeEngine: mp.engine || 'mediapipe'
         };
       }
     }
-    return { faceCount: 0, eyesClosed: false, eyeEngine: 'none' };
+    return { faceCount: 0, eyesClosed: false, subjectBoxes: [], eyeEngine: 'none' };
   }
 
   function makeScaledCanvas(source, maxDim) {
@@ -332,11 +337,12 @@
       bitmap = await createImageBitmap(file);
       const { canvas: analysisCanvas, ctx } = makeScaledCanvas(bitmap, 1024);
       const imgData = ctx.getImageData(0, 0, analysisCanvas.width, analysisCanvas.height);
-      const metrics = typeof analyze === 'function'
-        ? analyze(imgData.data, analysisCanvas.width, analysisCanvas.height)
-        : { bright: 128, sharp: 300, offFocus: false, focusScore: 100 };
 
       const eyeInfo = await detectEyesProblem(analysisCanvas);
+      const metrics = typeof analyze === 'function'
+        ? analyze(imgData.data, analysisCanvas.width, analysisCanvas.height, eyeInfo.subjectBoxes)
+        : { bright: 128, sharp: 300, subjectSharp: null, effectiveSharp: 300, offFocus: false, focusScore: 100 };
+
       const url = URL.createObjectURL(file);
 
       items.push({
@@ -345,6 +351,8 @@
         url,
         bright: metrics.bright,
         sharp: metrics.sharp,
+        subjectSharp: metrics.subjectSharp ?? null,
+        effectiveSharp: metrics.effectiveSharp ?? metrics.sharp,
         offFocus: Boolean(metrics.offFocus),
         focusScore: metrics.focusScore ?? 100,
         faceCount: eyeInfo.faceCount,
@@ -374,7 +382,6 @@
     totalBatch += list.length;
     scheduleRender(true);
 
-    // Small concurrency (2) prevents GPU/main-thread freeze on large wedding batches
     const concurrency = 2;
     let cursor = 0;
 
@@ -403,7 +410,8 @@
     const cat = classifyItem(item);
     bigImg.src = item.url;
     bigImg.alt = item.name;
-    infoEl.textContent = `${item.name} · ${cat.toUpperCase()} · sharp ${Math.round(item.sharp)} · focus ${item.focusScore}% · bright ${Math.round(item.bright)} · faces ${item.faceCount} (${item.eyeEngine})`;
+    const subjPart = typeof item.subjectSharp === 'number' ? ` · subj ${Math.round(item.subjectSharp)}` : '';
+    infoEl.textContent = `${item.name} · ${cat.toUpperCase()} · sharp ${Math.round(item.sharp)}${subjPart} · focus ${item.focusScore}% · bright ${Math.round(item.bright)} · faces ${item.faceCount} (${item.eyeEngine})`;
     if (!viewer.open) viewer.showModal();
   }
 
