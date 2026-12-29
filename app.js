@@ -38,7 +38,7 @@ const stateOf = p => {
   if (p.failed) return 'failed';
   if (p.eyesClosed) return 'eyes';
   const dark = p.bright < +$('dark').value;
-  const blur = p.sharp < +$('blur').value;
+  const blur = p.sharp < +$('blur').value || Boolean(p.offFocus);
   if (dark && blur) return 'blurry';
   if (blur) return 'blurry';
   if (dark) return 'dark';
@@ -61,7 +61,10 @@ const label = p => {
   if (s === 'removed') return 'Removed';
   if (s === 'failed') return 'Unreadable';
   if (s === 'eyes') return p.override === 'eyes' ? 'Eyes Problem (Manual)' : 'Eyes Problem';
-  if (s === 'blurry') return p.override === 'blur' ? 'Blurry (Manual)' : 'Blurry';
+  if (s === 'blurry') {
+    if (p.override === 'blur') return 'Blurry (Manual)';
+    return p.offFocus ? 'Off-focus Blur' : 'Blurry';
+  }
   if (s === 'dark') return p.override === 'dark' ? 'Dark (Manual)' : 'Dark';
   return p.override === 'good' ? 'Good (Manual)' : 'Good';
 };
@@ -196,6 +199,11 @@ function regionContrast(ctx, x, y, w, h) {
 }
 
 async function detectEyesProblem(canvas) {
+  if (typeof window.detectEyesWithMediaPipe === 'function') {
+    const mp = await window.detectEyesWithMediaPipe(canvas);
+    if (mp) return mp;
+  }
+
   if (!faceDetector) return { faceCount: 0, eyesClosed: false };
   try {
     const faces = await faceDetector.detect(canvas);
@@ -221,7 +229,6 @@ async function detectEyesProblem(canvas) {
         }
         if (lowEyeContrast >= eyeLandmarks.length) closedFaces++;
       } else {
-        // Fallback eye-band check on upper-middle face region
         const leftEye = regionContrast(ctx, box.x + box.width * 0.18, box.y + box.height * 0.28, box.width * 0.24, box.height * 0.14);
         const rightEye = regionContrast(ctx, box.x + box.width * 0.58, box.y + box.height * 0.28, box.width * 0.24, box.height * 0.14);
         if (leftEye < 13 && rightEye < 13) closedFaces++;
@@ -242,6 +249,8 @@ async function load(file) {
     override: null,
     failed: false,
     eyesClosed: false,
+    offFocus: false,
+    focusScore: 0,
     faceCount: 0,
     bright: 0,
     sharp: 0,
@@ -396,7 +405,7 @@ function show(p) {
   bigUrl = URL.createObjectURL(p.file);
   $('big').src = bigUrl;
   $('big').alt = p.name;
-  $('info').textContent = `${list.indexOf(p) + 1}/${list.length}  File: ${p.name} — ${label(p)} (sharpness ${p.sharp.toFixed(0)}, brightness ${p.bright.toFixed(0)}, faces ${p.faceCount})`;
+  $('info').textContent = `${list.indexOf(p) + 1}/${list.length}  File: ${p.name} — ${label(p)} (sharpness ${p.sharp.toFixed(0)}, focus ${p.focusScore}, brightness ${p.bright.toFixed(0)}, faces ${p.faceCount})`;
 }
 
 function act(name) {
