@@ -7,28 +7,45 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>Muhurat Culler</h1>
-  <label class="btn primary">Add photos<input id="files" type="file" accept="image/*" multiple hidden></label>
-  <label class="btn">Add folder<input id="folder" type="file" webkitdirectory multiple hidden></label>
-  <button id="zip" class="btn primary" disabled>Download good photos (ZIP)</button>
-  <button id="clear" class="btn">Clear all</button>
-  <button id="adminBtn" class="btn" type="button">Admin</button>
-</header>
-<section class="controls">
-  <label>Blur limit <output id="blurOut"></output><input id="blur" type="range" min="0" max="600" value="60"></label>
-  <label>Dark limit <output id="darkOut"></output><input id="dark" type="range" min="0" max="120" value="40"></label>
-  <nav id="filters"></nav>
+<section id="gate" class="gate" aria-label="Admin sign in">
+  <form id="gateForm" class="gate-card">
+    <p class="gate-brand">MUHURAT </p>
+    <h1>Muhurat Culler</h1>
+    <p class="gate-sub">Enter admin password to access culling workspace.</p>
+    <label for="gatePass">Password</label>
+    <input id="gatePass" type="password" placeholder="Enter admin password" autocomplete="current-password" required>
+    <button class="btn primary" type="submit">Unlock &amp; Remember</button>
+    <p id="gateError" class="gate-error" role="alert"></p>
+  </form>
 </section>
-<p id="status" role="status">Drop photos here, or use the buttons above. Nothing is uploaded.</p>
-<main id="grid"></main>
+
+<div id="app" hidden>
+  <header>
+    <h1>Muhurat Culler</h1>
+    <label class="btn primary">Add photos<input id="files" type="file" accept="image/*" multiple hidden></label>
+    <label class="btn">Add folder<input id="folder" type="file" webkitdirectory multiple hidden></label>
+    <button id="zip" class="btn primary" disabled>Download good photos (ZIP)</button>
+    <button id="clear" class="btn">Clear all</button>
+    <button id="lockBtn" class="btn" type="button">Lock</button>
+    <button id="adminBtn" class="btn" type="button">Admin</button>
+  </header>
+  <section class="controls">
+    <label>Blur limit <output id="blurOut"></output><input id="blur" type="range" min="0" max="600" value="60"></label>
+    <label>Dark limit <output id="darkOut"></output><input id="dark" type="range" min="0" max="120" value="40"></label>
+    <nav id="filters"></nav>
+  </section>
+  <p id="status" role="status">Drop photos here, or use the buttons above. Nothing is uploaded.</p>
+  <main id="grid"></main>
+</div>
 
 <dialog id="viewer">
   <img id="big" alt="">
   <p id="info"></p>
   <div class="row">
     <button class="btn" type="button" data-act="prev">Previous (←)</button>
-    <button class="btn" type="button" data-act="keep">Mark good (K)</button>
+    <button class="btn" type="button" data-act="good">Mark good (K)</button>
+    <button class="btn" type="button" data-act="blur">Mark blur (B)</button>
+    <button class="btn" type="button" data-act="dark">Mark dark (D)</button>
     <button class="btn danger" type="button" data-act="remove">Remove / restore (X)</button>
     <button class="btn" type="button" data-act="next">Next (→)</button>
     <button class="btn" type="button" data-act="close">Close (Esc)</button>
@@ -36,27 +53,16 @@
 </dialog>
 
 <dialog id="adminModal">
-  <form id="adminLoginForm" method="dialog">
-    <h2>Admin Panel</h2>
-    <div id="adminLoginBox">
-      <label for="adminPass">Password</label>
-      <input id="adminPass" type="password" placeholder="Enter admin password" autocomplete="current-password" required>
-      <div class="row">
-        <button class="btn primary" type="submit">Unlock &amp; remember</button>
-        <button id="closeAdmin" class="btn" type="button">Close</button>
-      </div>
-    </div>
-    <div id="adminPanelBox" hidden>
-      <p>Browser remembers your admin login.</p>
-      <label>Default Blur limit <input id="defBlur" type="number" min="0" max="600"></label>
-      <label>Default Dark limit <input id="defDark" type="number" min="0" max="120"></label>
-      <button id="saveAdminDefaults" class="btn primary" type="button">Save defaults</button>
-      <label>New password <input id="newAdminPass" type="password" placeholder="Min 4 characters" autocomplete="new-password"></label>
-      <button id="changeAdminPass" class="btn" type="button">Update password</button>
-      <div class="row">
-        <button id="adminLogout" class="btn danger" type="button">Lock / Logout</button>
-        <button class="btn" type="button" onclick="document.getElementById('adminModal').close()">Close</button>
-      </div>
+  <form id="adminForm" method="dialog">
+    <h2>Admin Settings</h2>
+    <label>Default Blur limit <input id="defBlur" type="number" min="0" max="600"></label>
+    <label>Default Dark limit <input id="defDark" type="number" min="0" max="120"></label>
+    <button id="saveAdminDefaults" class="btn primary" type="button">Save defaults</button>
+    <label>New password <input id="newAdminPass" type="password" placeholder="Min 4 characters" autocomplete="new-password"></label>
+    <button id="changeAdminPass" class="btn" type="button">Update password</button>
+    <div class="row">
+      <button id="adminLogout" class="btn danger" type="button">Forget login</button>
+      <button id="closeAdmin" class="btn" type="button">Close</button>
     </div>
   </form>
 </dialog>
