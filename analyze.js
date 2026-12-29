@@ -18,11 +18,11 @@ function analyze(data, w, h) {
   // 1) Laplacian-style sharpness (existing metric)
   let lapSum = 0, lapSq = 0, lapCount = 0;
   // 2) Local gradient & off-focus edge-acutance check
-  let gradSum = 0, microEdges = 0, softEdges = 0, sampled = 0;
+  let gradSum = 0, crispEdges = 0, sampled = 0;
 
-  for (let y = 1; y < h - 1; y++) {
+  for (let y = 2; y < h - 2; y++) {
     const row = y * w;
-    for (let x = 1; x < w - 1; x++) {
+    for (let x = 2; x < w - 2; x++) {
       const idx = row + x;
       const c = lum[idx];
       const lap = 4 * c - lum[idx - 1] - lum[idx + 1] - lum[idx - w] - lum[idx + w];
@@ -30,20 +30,19 @@ function analyze(data, w, h) {
       lapSq += lap * lap;
       lapCount++;
 
-      const gx = Math.abs(lum[idx + 1] - lum[idx - 1]) * 0.5;
-      const gy = Math.abs(lum[idx + w] - lum[idx - w]) * 0.5;
+      const gx = (lum[idx + 1] - lum[idx - 1]) * 0.5;
+      const gy = (lum[idx + w] - lum[idx - w]) * 0.5;
       const g = Math.hypot(gx, gy);
       gradSum += g;
 
-      // Compare 1px step vs 3px step to catch out-of-focus / bokeh softness
-      const xFar = x > 3 && x < w - 4 ? Math.abs(lum[idx + 3] - lum[idx - 3]) / 6 : g;
-      const yFar = y > 3 && y < h - 4 ? Math.abs(lum[idx + w * 3] - lum[idx - w * 3]) / 6 : g;
-      const gFar = Math.hypot(xFar, yFar);
+      // Compare 1px gradient against wider 2px/4px edge falloff for off-focus blur
+      const gxWide = (lum[idx + 2] - lum[idx - 2]) * 0.25;
+      const gyWide = (lum[idx + w * 2] - lum[idx - w * 2]) * 0.25;
+      const gWide = Math.hypot(gxWide, gyWide);
 
-      if (gFar > 10) {
+      if (gWide > 6) {
         sampled++;
-        if (g >= gFar * 0.78) microEdges++;
-        else softEdges++;
+        if (g >= gWide * 0.92) crispEdges++;
       }
     }
   }
@@ -51,13 +50,13 @@ function analyze(data, w, h) {
   const meanLap = lapCount ? lapSum / lapCount : 0;
   const sharp = lapCount ? Math.max(0, lapSq / lapCount - meanLap * meanLap) : 0;
   const meanGrad = lapCount ? gradSum / lapCount : 0;
-  const acutance = sampled ? microEdges / sampled : 1;
+  const crispRatio = sampled ? crispEdges / sampled : 1;
 
-  // Off-focus if overall gradient is soft OR edge acutance drops while background/subject has structure
+  // Catch both low-contrast soft frames and out-of-focus edges
   const offFocus =
-    (meanGrad < 8.5 && sharp < 140) ||
-    (sampled >= 40 && acutance < 0.42 && sharp < 260);
+    (sharp < 180 && meanGrad < 12) ||
+    (sampled >= 25 && crispRatio < 0.55 && sharp < 360);
 
-  const focusScore = +(acutance * 100).toFixed(1);
+  const focusScore = +(crispRatio * 100).toFixed(1);
   return { bright, sharp, offFocus, focusScore };
 }
