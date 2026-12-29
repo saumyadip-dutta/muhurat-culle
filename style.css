@@ -356,3 +356,6 @@ dialog::backdrop{
   nav{margin-left:0}
   #big{height:56vh}
 }
+[hidden] {
+  display: none !important;
+}
