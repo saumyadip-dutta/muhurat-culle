@@ -1,524 +1,463 @@
-const $ = id => document.getElementById(id);
-const FILTERS = {
-  all: 'All',
-  good: 'Good',
-  eyes: 'Eyes Problem',
-  blurry: 'Blurry',
-  dark: 'Dark',
-  failed: 'Unreadable',
-  removed: 'Removed'
-};
-
-const ADMIN_PASS_HASH_KEY = 'muhurat_admin_hash';
-const ADMIN_AUTH_KEY = 'muhurat_admin_auth';
-const DEF_BLUR_KEY = 'muhurat_def_blur';
-const DEF_DARK_KEY = 'muhurat_def_dark';
-const DEFAULT_ADMIN_PASS = 'muhurat2026';
-
-const CONCURRENCY = 4;
-
-let photos = [], filter = 'all', current = null, list = [], bigUrl = '', generation = 0, zipping = false;
-let pending = 0, activeWorkers = 0, uploadQueue = [], isAuthed = false;
-let faceDetector = null;
-
-if ('FaceDetector' in window) {
-  try {
-    faceDetector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 8 });
-  } catch {
-    faceDetector = null;
-  }
-}
-
-const stateOf = p => {
-  if (p.removed || p.override === 'removed') return 'removed';
-  if (p.override === 'good') return 'good';
-  if (p.override === 'eyes') return 'eyes';
-  if (p.override === 'blur') return 'blurry';
-  if (p.override === 'dark') return 'dark';
-  if (p.failed) return 'failed';
-  if (p.eyesClosed) return 'eyes';
-  const dark = p.bright < +$('dark').value;
-  const blur = p.sharp < +$('blur').value || Boolean(p.offFocus);
-  if (dark && blur) return 'blurry';
-  if (blur) return 'blurry';
-  if (dark) return 'dark';
-  return 'good';
-};
-
-const isGood = p => stateOf(p) === 'good';
-const match = {
-  all: p => stateOf(p) !== 'removed',
-  good: p => stateOf(p) === 'good',
-  eyes: p => stateOf(p) === 'eyes',
-  blurry: p => stateOf(p) === 'blurry',
-  dark: p => stateOf(p) === 'dark',
-  failed: p => stateOf(p) === 'failed',
-  removed: p => stateOf(p) === 'removed'
-};
-
-const label = p => {
-  const s = stateOf(p);
-  if (s === 'removed') return 'Removed';
-  if (s === 'failed') return 'Unreadable';
-  if (s === 'eyes') return p.override === 'eyes' ? 'Eyes Problem (Manual)' : 'Eyes Problem';
-  if (s === 'blurry') {
-    if (p.override === 'blur') return 'Blurry (Manual)';
-    return p.offFocus ? 'Off-focus Blur' : 'Blurry';
-  }
-  if (s === 'dark') return p.override === 'dark' ? 'Dark (Manual)' : 'Dark';
-  return p.override === 'good' ? 'Good (Manual)' : 'Good';
-};
-
-const status = text => { const el = $('status'); if (el) el.textContent = text; };
-
-async function sha256(text) {
-  if (window.crypto && crypto.subtle) {
-    const buf = new TextEncoder().encode(text);
-    const hash = await crypto.subtle.digest('SHA-256', buf);
-    return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('');
-  }
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return 'fnv1a_' + (h >>> 0).toString(16);
-}
-
-function applyGate() {
-  if ($('gate')) $('gate').hidden = isAuthed;
-  if ($('app')) $('app').hidden = !isAuthed;
-}
-
-async function initAuthAndDefaults() {
-  const params = new URLSearchParams(location.search);
-  if (params.get('reset') === '1') {
-    localStorage.removeItem(ADMIN_PASS_HASH_KEY);
-    localStorage.removeItem(ADMIN_AUTH_KEY);
-  }
-
-  if (!localStorage.getItem(ADMIN_PASS_HASH_KEY)) {
-    localStorage.setItem(ADMIN_PASS_HASH_KEY, await sha256(DEFAULT_ADMIN_PASS));
-  }
-  const savedHash = localStorage.getItem(ADMIN_PASS_HASH_KEY);
-  const authedHash = localStorage.getItem(ADMIN_AUTH_KEY);
-  isAuthed = Boolean(savedHash && authedHash && savedHash === authedHash);
-
-  const savedBlur = localStorage.getItem(DEF_BLUR_KEY);
-  const savedDark = localStorage.getItem(DEF_DARK_KEY);
-  if (savedBlur !== null && $('blur')) $('blur').value = savedBlur;
-  if (savedDark !== null && $('dark')) $('dark').value = savedDark;
-
-  applyGate();
-  if (isAuthed) render();
-}
-
-async function handleGateSubmit(e) {
-  e.preventDefault();
-  const pass = $('gatePass').value;
-  const hash = await sha256(pass);
-  const savedHash = localStorage.getItem(ADMIN_PASS_HASH_KEY);
-  if (hash === savedHash) {
-    localStorage.setItem(ADMIN_AUTH_KEY, hash);
-    isAuthed = true;
-    $('gatePass').value = '';
-    if ($('gateError')) $('gateError').textContent = '';
-    applyGate();
-    render();
-  } else if ($('gateError')) {
-    $('gateError').textContent = 'Incorrect password. Use ?reset=1 in URL to reset.';
-  }
-}
-
-function lockSession() {
-  if ($('viewer')?.open) $('viewer').close();
-  if ($('adminModal')?.open) $('adminModal').close();
-  isAuthed = false;
-  applyGate();
-}
-
-function forgetLogin() {
-  localStorage.removeItem(ADMIN_AUTH_KEY);
-  lockSession();
-}
-
-function openAdminModal() {
-  if (!isAuthed) return;
-  $('defBlur').value = localStorage.getItem(DEF_BLUR_KEY) ?? $('blur').value;
-  $('defDark').value = localStorage.getItem(DEF_DARK_KEY) ?? $('dark').value;
-  $('adminModal').showModal();
-}
-
-function saveAdminDefaults() {
-  const b = Math.max(0, Math.min(600, +$('defBlur').value || 0));
-  const d = Math.max(0, Math.min(120, +$('defDark').value || 0));
-  localStorage.setItem(DEF_BLUR_KEY, String(b));
-  localStorage.setItem(DEF_DARK_KEY, String(d));
-  $('blur').value = String(b);
-  $('dark').value = String(d);
-  render();
-  status(`Saved default limits: Blur ${b}, Dark ${d}.`);
-}
-
-async function changeAdminPass() {
-  const nextPass = $('newAdminPass').value.trim();
-  if (nextPass.length < 4) {
-    status('New password must be at least 4 characters.');
-    return;
-  }
-  const newHash = await sha256(nextPass);
-  localStorage.setItem(ADMIN_PASS_HASH_KEY, newHash);
-  localStorage.setItem(ADMIN_AUTH_KEY, newHash);
-  $('newAdminPass').value = '';
-  status('Admin password updated & remembered.');
-}
-
-function setOverride(photo, mode) {
-  if (!photo) return;
-  photo.override = mode;
-  photo.removed = mode === 'removed';
-}
-
-function regionContrast(ctx, x, y, w, h) {
-  const sx = Math.max(0, Math.floor(x));
-  const sy = Math.max(0, Math.floor(y));
-  const sw = Math.min(ctx.canvas.width - sx, Math.max(1, Math.floor(w)));
-  const sh = Math.min(ctx.canvas.height - sy, Math.max(1, Math.floor(h)));
-  if (sw < 4 || sh < 4) return 0;
-  const data = ctx.getImageData(sx, sy, sw, sh).data;
-  let sum = 0, sumSq = 0, count = 0;
-  for (let i = 0; i < data.length; i += 16) {
-    const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    sum += lum;
-    sumSq += lum * lum;
-    count++;
-  }
-  if (!count) return 0;
-  const mean = sum / count;
-  return Math.sqrt(Math.max(0, sumSq / count - mean * mean));
-}
-
-async function detectEyesProblem(canvas) {
-  if (typeof window.detectEyesWithMediaPipe === 'function') {
-    const mp = await window.detectEyesWithMediaPipe(canvas);
-    if (mp) return mp;
-  }
-
-  if (!faceDetector) return { faceCount: 0, eyesClosed: false };
-  try {
-    const faces = await faceDetector.detect(canvas);
-    if (!faces.length) return { faceCount: 0, eyesClosed: false };
-
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    let closedFaces = 0;
-
-    for (const face of faces) {
-      const box = face.boundingBox;
-      const landmarks = Array.isArray(face.landmarks) ? face.landmarks : [];
-      const eyeLandmarks = landmarks.filter(l => l.type === 'eye');
-
-      if (eyeLandmarks.length >= 2) {
-        let lowEyeContrast = 0;
-        for (const lm of eyeLandmarks) {
-          const pt = Array.isArray(lm.locations) ? lm.locations[0] : lm.locations;
-          if (!pt) continue;
-          const rw = box.width * 0.18;
-          const rh = box.height * 0.08;
-          const c = regionContrast(ctx, pt.x - rw / 2, pt.y - rh / 2, rw, rh);
-          if (c < 14) lowEyeContrast++;
-        }
-        if (lowEyeContrast >= eyeLandmarks.length) closedFaces++;
-      } else {
-        const leftEye = regionContrast(ctx, box.x + box.width * 0.18, box.y + box.height * 0.28, box.width * 0.24, box.height * 0.14);
-        const rightEye = regionContrast(ctx, box.x + box.width * 0.58, box.y + box.height * 0.28, box.width * 0.24, box.height * 0.14);
-        if (leftEye < 13 && rightEye < 13) closedFaces++;
-      }
-    }
-
-    return { faceCount: faces.length, eyesClosed: closedFaces > 0 };
-  } catch {
-    return { faceCount: 0, eyesClosed: false };
-  }
-}
-
-async function load(file) {
-  const p = {
-    file,
-    name: file.name,
-    removed: false,
-    override: null,
-    failed: false,
-    eyesClosed: false,
-    offFocus: false,
-    focusScore: 0,
-    faceCount: 0,
-    bright: 0,
-    sharp: 0,
-    thumb: ''
+(() => {
+  const STORAGE = {
+    auth: 'muhurat_culler_auth_v1',
+    pass: 'muhurat_culler_pass_v1',
+    defaults: 'muhurat_culler_defaults_v1',
+    limits: 'muhurat_culler_limits_v1' // per-machine Blur & Dark values (survives Lock / Logout)
   };
-  try {
-    const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const draw = max => {
-      const s = Math.min(1, max / Math.max(bmp.width, bmp.height));
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(bmp.width * s));
-      c.height = Math.max(1, Math.round(bmp.height * s));
-      c.getContext('2d', { willReadFrequently: true }).drawImage(bmp, 0, 0, c.width, c.height);
-      return c;
-    };
-    const a = draw(1024);
-    Object.assign(p, analyze(a.getContext('2d').getImageData(0, 0, a.width, a.height).data, a.width, a.height));
 
-    const eyeCheck = await detectEyesProblem(a);
-    p.faceCount = eyeCheck.faceCount;
-    p.eyesClosed = eyeCheck.eyesClosed;
+  const DEFAULT_PASS = 'muhurat123';
+  const DEFAULT_LIMITS = { blur: 60, dark: 40 };
 
-    const blob = await new Promise(r => draw(320).toBlob(r, 'image/jpeg', 0.8));
-    p.thumb = URL.createObjectURL(blob);
-    bmp.close();
-  } catch (e) {
-    console.warn('Could not read', file.name, e);
-    p.failed = true;
-  }
-  return p;
-}
+  const gate = document.getElementById('gate');
+  const gateForm = document.getElementById('gateForm');
+  const gatePass = document.getElementById('gatePass');
+  const gateError = document.getElementById('gateError');
+  const appEl = document.getElementById('app');
 
-function pumpQueue() {
-  const gen = generation;
-  while (activeWorkers < CONCURRENCY && uploadQueue.length > 0) {
-    const f = uploadQueue.shift();
-    activeWorkers++;
-    (async () => {
-      try {
-        if (gen !== generation) return;
-        const p = await load(f);
-        if (gen !== generation) {
-          if (p.thumb) URL.revokeObjectURL(p.thumb);
-          return;
-        }
-        photos.push(p);
-      } finally {
-        pending = Math.max(0, pending - 1);
-        activeWorkers--;
-        if (pending === 0 || photos.length % 12 === 0) render();
-        else status(`Checking photos (${f.name}), ${pending} left...`);
-        pumpQueue();
-      }
-    })();
-  }
-}
+  const filesInput = document.getElementById('files');
+  const folderInput = document.getElementById('folder');
+  const zipBtn = document.getElementById('zip');
+  const clearBtn = document.getElementById('clear');
+  const lockBtn = document.getElementById('lockBtn');
+  const adminBtn = document.getElementById('adminBtn');
 
-function add(fileList) {
-  if (!isAuthed) return;
-  const files = [...fileList].filter(f => !f.name.startsWith('.') &&
-    (f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)));
-  if (!files.length) {
-    status('No image files found in that selection.');
-    return;
-  }
-  uploadQueue.push(...files);
-  pending += files.length;
-  status(`Checking ${files[0].name}, ${pending} left...`);
-  pumpQueue();
-}
+  const blurInput = document.getElementById('blur');
+  const darkInput = document.getElementById('dark');
+  const blurOut = document.getElementById('blurOut');
+  const darkOut = document.getElementById('darkOut');
+  const filtersNav = document.getElementById('filters');
+  const statusEl = document.getElementById('status');
+  const gridEl = document.getElementById('grid');
 
-function makeMiniBtn(text, cls, onClick) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = `btn mini ${cls}`;
-  btn.textContent = text;
-  btn.onclick = e => { e.stopPropagation(); onClick(); };
-  return btn;
-}
+  const viewer = document.getElementById('viewer');
+  const bigImg = document.getElementById('big');
+  const infoEl = document.getElementById('info');
 
-function render() {
-  if (!isAuthed) return;
-  $('blurOut').value = $('blur').value;
-  $('darkOut').value = $('dark').value;
+  const adminModal = document.getElementById('adminModal');
+  const defBlurInput = document.getElementById('defBlur');
+  const defDarkInput = document.getElementById('defDark');
+  const saveAdminDefaultsBtn = document.getElementById('saveAdminDefaults');
+  const newAdminPassInput = document.getElementById('newAdminPass');
+  const changeAdminPassBtn = document.getElementById('changeAdminPass');
+  const adminLogoutBtn = document.getElementById('adminLogout');
+  const closeAdminBtn = document.getElementById('closeAdmin');
 
-  $('filters').replaceChildren(...Object.entries(FILTERS).map(([key, name]) => {
-    const b = document.createElement('button');
-    b.textContent = `${name} ${photos.filter(match[key]).length}`;
-    b.setAttribute('aria-pressed', key === filter);
-    b.onclick = () => { filter = key; render(); };
-    return b;
-  }));
+  let items = [];
+  let activeFilter = 'all';
+  let viewerIndex = -1;
+  let busyCount = 0;
 
-  const filtered = photos.filter(match[filter]);
-  $('grid').replaceChildren(...filtered.map(p => {
-    const st = stateOf(p);
-    const card = document.createElement('div');
-    card.className = 'card' + (st === 'removed' ? ' removed' : st === 'good' ? '' : ' flag');
-    card.title = p.name;
-
-    const openBtn = document.createElement('button');
-    openBtn.type = 'button';
-    openBtn.className = 'card-open';
-
-    const img = document.createElement('img');
-    img.src = p.thumb;
-    img.alt = p.name;
-    img.loading = 'lazy';
-
-    const tag = document.createElement('span');
-    tag.textContent = label(p);
-
-    const fileLabel = document.createElement('small');
-    fileLabel.className = 'card-filename';
-    fileLabel.textContent = p.name;
-    fileLabel.title = p.name;
-
-    openBtn.append(img, tag);
-    openBtn.onclick = () => {
-      list = photos.filter(match[filter]);
-      show(p);
-      $('viewer').showModal();
-    };
-
-    const actions = document.createElement('div');
-    actions.className = 'card-actions';
-    if (st !== 'good') actions.append(makeMiniBtn('Good', 'ok-btn', () => { setOverride(p, 'good'); render(); }));
-    if (st !== 'eyes') actions.append(makeMiniBtn('Eyes', 'warn-btn', () => { setOverride(p, 'eyes'); render(); }));
-    if (st !== 'blurry') actions.append(makeMiniBtn('Blur', 'warn-btn', () => { setOverride(p, 'blur'); render(); }));
-    if (st !== 'dark') actions.append(makeMiniBtn('Dark', 'warn-btn', () => { setOverride(p, 'dark'); render(); }));
-    if (p.override) actions.append(makeMiniBtn('Auto', 'auto-btn', () => { setOverride(p, null); render(); }));
-
-    card.append(openBtn, actions, fileLabel);
-    return card;
-  }));
-
-  const good = photos.filter(isGood).length;
-  const eyesCount = photos.filter(p => stateOf(p) === 'eyes').length;
-  $('zip').disabled = zipping || pending > 0 || !good;
-
-  if (pending) status(`Checking photos, ${pending} left...`);
-  else if (photos.length) {
-    const lastName = photos.at(-1)?.name || '';
-    status(`${photos.length} photos checked (${lastName}), ${good} good, ${eyesCount} eyes problem. Your original files are never changed.`);
-  } else status('Drop photos here, or use the buttons above. Nothing is uploaded.');
-}
-
-function show(p) {
-  if (!p) return;
-  current = p;
-  if (bigUrl) URL.revokeObjectURL(bigUrl);
-  bigUrl = URL.createObjectURL(p.file);
-  $('big').src = bigUrl;
-  $('big').alt = p.name;
-  $('info').textContent = `${list.indexOf(p) + 1}/${list.length}  File: ${p.name} — ${label(p)} (sharpness ${p.sharp.toFixed(0)}, focus ${p.focusScore}, brightness ${p.bright.toFixed(0)}, faces ${p.faceCount})`;
-}
-
-function act(name) {
-  if (name === 'close') return $('viewer').close();
-  if (!current) return;
-  const i = list.indexOf(current);
-  if (name === 'prev') return show(list[Math.max(0, i - 1)]);
-  if (name === 'next') return show(list[Math.min(list.length - 1, i + 1)]);
-
-  if (name === 'good') setOverride(current, 'good');
-  if (name === 'eyes') setOverride(current, 'eyes');
-  if (name === 'blur') setOverride(current, 'blur');
-  if (name === 'dark') setOverride(current, 'dark');
-  if (name === 'remove') setOverride(current, current.removed ? null : 'removed');
-
-  render();
-  const nextList = photos.filter(match[filter]);
-  list = nextList;
-  if (!nextList.length) return $('viewer').close();
-  const sameIdx = nextList.indexOf(current);
-  const nextIdx = sameIdx >= 0 ? sameIdx : Math.min(nextList.length - 1, Math.max(0, i));
-  show(nextList[nextIdx]);
-}
-
-async function downloadZip() {
-  const good = photos.filter(isGood);
-  const LIMIT = 500 * 1024 * 1024, parts = [[]];
-  let size = 0;
-  for (const p of good) {
-    if (size + p.file.size > LIMIT && parts.at(-1).length) { parts.push([]); size = 0; }
-    parts.at(-1).push(p);
-    size += p.file.size;
+  function clamp(val, min, max, fallback) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
   }
 
-  zipping = true;
-  render();
-  try {
-    for (let n = 0; n < parts.length; n++) {
-      const zip = new JSZip();
-      const used = new Set();
-      for (const p of parts[n]) {
-        const dot = p.name.lastIndexOf('.');
-        const base = dot > 0 ? p.name.slice(0, dot) : p.name;
-        const ext = dot > 0 ? p.name.slice(dot) : '';
-        let name = p.name;
-        for (let k = 2; used.has(name.toLowerCase()); k++) name = `${base}_${k}${ext}`;
-        used.add(name.toLowerCase());
-        zip.file(name, p.file);
-      }
-      const blob = await zip.generateAsync(
-        { type: 'blob', compression: 'STORE' },
-        m => status(`Making ZIP ${n + 1} of ${parts.length} (${parts[n].at(-1)?.name || ''}): ${m.percent.toFixed(0)}%`)
-      );
-      const a = document.createElement('a');
-      const url = URL.createObjectURL(blob);
-      a.href = url;
-      a.download = parts.length > 1 ? `good-photos-part${n + 1}.zip` : 'good-photos.zip';
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+  function readJSON(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      return { ...fallback, ...JSON.parse(raw) };
+    } catch {
+      return fallback;
     }
-    zipping = false;
-    render();
-  } catch (e) {
-    console.error(e);
-    zipping = false;
-    render();
-    status('ZIP failed. Check your internet connection (for JSZip) or try fewer photos.');
   }
-}
 
-if ($('gateForm')) $('gateForm').onsubmit = handleGateSubmit;
-if ($('lockBtn')) $('lockBtn').onclick = lockSession;
-if ($('adminBtn')) $('adminBtn').onclick = openAdminModal;
-if ($('saveAdminDefaults')) $('saveAdminDefaults').onclick = saveAdminDefaults;
-if ($('changeAdminPass')) $('changeAdminPass').onclick = changeAdminPass;
-if ($('adminLogout')) $('adminLogout').onclick = forgetLogin;
-if ($('closeAdmin')) $('closeAdmin').onclick = () => $('adminModal')?.close();
+  function writeJSON(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {}
+  }
 
-for (const id of ['files', 'folder']) {
-  if ($(id)) $(id).onchange = e => { add(e.target.files); e.target.value = ''; };
-}
-if ($('blur')) $('blur').oninput = render;
-if ($('dark')) $('dark').oninput = render;
-if ($('zip')) $('zip').onclick = downloadZip;
-if ($('clear')) $('clear').onclick = () => {
-  generation++;
-  uploadQueue = [];
-  pending = 0;
-  activeWorkers = 0;
-  photos.forEach(p => { if (p.thumb) URL.revokeObjectURL(p.thumb); });
-  photos = [];
-  if (bigUrl) { URL.revokeObjectURL(bigUrl); bigUrl = ''; }
-  render();
-};
+  function getAdminDefaults() {
+    const saved = readJSON(STORAGE.defaults, DEFAULT_LIMITS);
+    return {
+      blur: clamp(saved.blur, 0, 600, DEFAULT_LIMITS.blur),
+      dark: clamp(saved.dark, 0, 120, DEFAULT_LIMITS.dark)
+    };
+  }
 
-document.addEventListener('dragover', e => e.preventDefault());
-document.addEventListener('drop', e => { e.preventDefault(); add(e.dataTransfer.files); });
-if ($('viewer')) $('viewer').onclick = e => { if (e.target.dataset.act) act(e.target.dataset.act); };
+  // Machine-specific saved limits: never cleared on Lock or Forget login
+  function getMachineLimits() {
+    const base = getAdminDefaults();
+    const saved = readJSON(STORAGE.limits, null);
+    if (!saved) return { ...base };
+    return {
+      blur: clamp(saved.blur, 0, 600, base.blur),
+      dark: clamp(saved.dark, 0, 120, base.dark)
+    };
+  }
 
-document.addEventListener('keydown', e => {
-  if (!$('viewer')?.open || e.ctrlKey || e.metaKey || e.altKey) return;
-  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const name = {
-    ArrowLeft: 'prev',
-    ArrowRight: 'next',
-    k: 'good',
-    e: 'eyes',
-    b: 'blur',
-    d: 'dark',
-    x: 'remove',
-    Delete: 'remove'
-  }[key];
-  if (name) { e.preventDefault(); act(name); }
-});
+  function saveMachineLimits(blur, dark) {
+    const next = {
+      blur: clamp(blur, 0, 600, DEFAULT_LIMITS.blur),
+      dark: clamp(dark, 0, 120, DEFAULT_LIMITS.dark)
+    };
+    writeJSON(STORAGE.limits, next);
+    return next;
+  }
 
-initAuthAndDefaults();
+  function getStoredPassword() {
+    return localStorage.getItem(STORAGE.pass) || DEFAULT_PASS;
+  }
+
+  function syncSliderOutputs() {
+    blurOut.textContent = blurInput.value;
+    darkOut.textContent = darkInput.value;
+  }
+
+  function applyMachineLimitsToUI() {
+    const limits = getMachineLimits();
+    blurInput.value = String(limits.blur);
+    darkInput.value = String(limits.dark);
+    syncSliderOutputs();
+  }
+
+  function classifyItem(item) {
+    if (item.removed) return 'removed';
+    if (item.manual === 'good') return 'good';
+    if (item.manual === 'eyes') return 'eyes';
+    if (item.manual === 'blur') return 'blur';
+    if (item.manual === 'dark') return 'dark';
+
+    const blurLimit = clamp(blurInput.value, 0, 600, DEFAULT_LIMITS.blur);
+    const darkLimit = clamp(darkInput.value, 0, 120, DEFAULT_LIMITS.dark);
+
+    if (item.eyesClosed) return 'eyes';
+    if (item.offFocus || item.sharp < blurLimit) return 'blur';
+    if (item.bright < darkLimit) return 'dark';
+    return 'good';
+  }
+
+  function renderFilters() {
+    const counts = { all: items.length, good: 0, eyes: 0, blur: 0, dark: 0, removed: 0 };
+    for (const item of items) {
+      const cat = classifyItem(item);
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+
+    const defs = [
+      ['all', 'All'],
+      ['good', 'Good'],
+      ['eyes', 'Eyes'],
+      ['blur', 'Blur'],
+      ['dark', 'Dark'],
+      ['removed', 'Removed']
+    ];
+
+    filtersNav.innerHTML = '';
+    for (const [key, label] of defs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn' + (activeFilter === key ? ' active' : '');
+      btn.textContent = `${label} (${counts[key] || 0})`;
+      btn.addEventListener('click', () => {
+        activeFilter = key;
+        render();
+      });
+      filtersNav.appendChild(btn);
+    }
+
+    zipBtn.disabled = counts.good === 0 || busyCount > 0;
+  }
+
+  function render() {
+    renderFilters();
+    const visible = items.filter(it => activeFilter === 'all' || classifyItem(it) === activeFilter);
+    gridEl.innerHTML = '';
+
+    for (const item of visible) {
+      const idx = items.indexOf(item);
+      const cat = classifyItem(item);
+      const card = document.createElement('article');
+      card.className = `card tag-${cat}`;
+
+      const img = document.createElement('img');
+      img.src = item.url;
+      img.alt = item.name;
+      img.loading = 'lazy';
+      img.addEventListener('click', () => openViewer(idx));
+
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.innerHTML = `
+        <strong title="${item.name}">${item.name}</strong>
+        <span>${cat.toUpperCase()} · sharp ${Math.round(item.sharp)} · focus ${item.focusScore}% · bright ${Math.round(item.bright)}</span>
+      `;
+
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+
+      const makeBtn = (label, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn sm';
+        b.textContent = label;
+        b.addEventListener('click', fn);
+        return b;
+      };
+
+      actions.append(
+        makeBtn('Good', () => { item.manual = 'good'; item.removed = false; render(); }),
+        makeBtn('Eyes', () => { item.manual = 'eyes'; item.removed = false; render(); }),
+        makeBtn('Remove', () => { item.removed = !item.removed; render(); })
+      );
+
+      card.append(img, meta, actions);
+      gridEl.appendChild(card);
+    }
+
+    const limits = getMachineLimits();
+    if (busyCount > 0) {
+      statusEl.textContent = `Analyzing ${busyCount} photo(s)... Saved limits on this machine: Blur ${limits.blur}, Dark ${limits.dark}.`;
+    } else if (!items.length) {
+      statusEl.textContent = `Drop photos here, or use the buttons above. Nothing is uploaded. Saved limits: Blur ${limits.blur}, Dark ${limits.dark}.`;
+    } else {
+      statusEl.textContent = `${items.length} photo(s) loaded · Saved limits: Blur ${limits.blur}, Dark ${limits.dark}.`;
+    }
+  }
+
+  async function detectEyesProblem(canvas) {
+    if (typeof window.detectEyesWithMediaPipe === 'function') {
+      const mp = await window.detectEyesWithMediaPipe(canvas);
+      if (mp) {
+        return {
+          faceCount: mp.faceCount || 0,
+          eyesClosed: Boolean(mp.eyesClosed),
+          eyeEngine: mp.engine || 'mediapipe'
+        };
+      }
+    }
+    return { faceCount: 0, eyesClosed: false, eyeEngine: 'none' };
+  }
+
+  function makeScaledCanvas(source, maxDim) {
+    const w = source.width;
+    const h = source.height;
+    const scale = Math.min(1, maxDim / Math.max(w, h));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return { canvas, ctx };
+  }
+
+  async function analyzeFile(file) {
+    busyCount++;
+    render();
+    let bitmap = null;
+    try {
+      bitmap = await createImageBitmap(file);
+      const { canvas: analysisCanvas, ctx } = makeScaledCanvas(bitmap, 1024);
+      const imgData = ctx.getImageData(0, 0, analysisCanvas.width, analysisCanvas.height);
+      const metrics = typeof analyze === 'function'
+        ? analyze(imgData.data, analysisCanvas.width, analysisCanvas.height)
+        : { bright: 128, sharp: 300, offFocus: false, focusScore: 100 };
+
+      const eyeSource = Math.max(bitmap.width, bitmap.height) > 1200
+        ? makeScaledCanvas(bitmap, 1600).canvas
+        : analysisCanvas;
+
+      const eyeInfo = await detectEyesProblem(eyeSource);
+      const url = URL.createObjectURL(file);
+
+      items.push({
+        name: file.name,
+        file,
+        url,
+        bright: metrics.bright,
+        sharp: metrics.sharp,
+        offFocus: Boolean(metrics.offFocus),
+        focusScore: metrics.focusScore ?? 100,
+        faceCount: eyeInfo.faceCount,
+        eyesClosed: eyeInfo.eyesClosed,
+        eyeEngine: eyeInfo.eyeEngine,
+        manual: null,
+        removed: false
+      });
+    } catch (err) {
+      console.warn('Failed to analyze file:', file.name, err);
+    } finally {
+      if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+      busyCount = Math.max(0, busyCount - 1);
+      render();
+    }
+  }
+
+  async function handleFiles(fileList) {
+    const list = Array.from(fileList || []).filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name));
+    for (const file of list) {
+      await analyzeFile(file);
+    }
+  }
+
+  function openViewer(idx) {
+    if (idx < 0 || idx >= items.length) return;
+    viewerIndex = idx;
+    const item = items[idx];
+    const cat = classifyItem(item);
+    bigImg.src = item.url;
+    bigImg.alt = item.name;
+    infoEl.textContent = `${item.name} · ${cat.toUpperCase()} · sharp ${Math.round(item.sharp)} · focus ${item.focusScore}% · bright ${Math.round(item.bright)} · faces ${item.faceCount} (${item.eyeEngine})`;
+    if (!viewer.open) viewer.showModal();
+  }
+
+  function setManualInViewer(mode) {
+    if (viewerIndex < 0 || viewerIndex >= items.length) return;
+    const item = items[viewerIndex];
+    if (mode === 'remove') {
+      item.removed = !item.removed;
+    } else {
+      item.manual = mode;
+      item.removed = false;
+    }
+    render();
+    openViewer(viewerIndex);
+  }
+
+  viewer.addEventListener('click', e => {
+    const act = e.target?.dataset?.act;
+    if (!act) return;
+    if (act === 'prev') openViewer((viewerIndex - 1 + items.length) % items.length);
+    else if (act === 'next') openViewer((viewerIndex + 1) % items.length);
+    else if (act === 'good') setManualInViewer('good');
+    else if (act === 'eyes') setManualInViewer('eyes');
+    else if (act === 'blur') setManualInViewer('blur');
+    else if (act === 'dark') setManualInViewer('dark');
+    else if (act === 'remove') setManualInViewer('remove');
+    else if (act === 'close') viewer.close();
+  });
+
+  document.addEventListener('keydown', e => {
+    if (!viewer.open) return;
+    if (e.key === 'ArrowLeft') openViewer((viewerIndex - 1 + items.length) % items.length);
+    else if (e.key === 'ArrowRight') openViewer((viewerIndex + 1) % items.length);
+    else if (e.key.toLowerCase() === 'k') setManualInViewer('good');
+    else if (e.key.toLowerCase() === 'e') setManualInViewer('eyes');
+    else if (e.key.toLowerCase() === 'b') setManualInViewer('blur');
+    else if (e.key.toLowerCase() === 'd') setManualInViewer('dark');
+    else if (e.key.toLowerCase() === 'x') setManualInViewer('remove');
+    else if (e.key === 'Escape') viewer.close();
+  });
+
+  blurInput.addEventListener('input', () => {
+    syncSliderOutputs();
+    saveMachineLimits(blurInput.value, darkInput.value);
+    render();
+  });
+
+  darkInput.addEventListener('input', () => {
+    syncSliderOutputs();
+    saveMachineLimits(blurInput.value, darkInput.value);
+    render();
+  });
+
+  filesInput.addEventListener('change', () => { handleFiles(filesInput.files); filesInput.value = ''; });
+  folderInput.addEventListener('change', () => { handleFiles(folderInput.files); folderInput.value = ''; });
+
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => {
+    if (appEl.hidden) return;
+    e.preventDefault();
+    handleFiles(e.dataTransfer?.files);
+  });
+
+  clearBtn.addEventListener('click', () => {
+    for (const it of items) URL.revokeObjectURL(it.url);
+    items = [];
+    viewerIndex = -1;
+    render();
+  });
+
+  zipBtn.addEventListener('click', async () => {
+    if (typeof JSZip === 'undefined') return;
+    const goodItems = items.filter(it => classifyItem(it) === 'good');
+    if (!goodItems.length) return;
+    zipBtn.disabled = true;
+    const zip = new JSZip();
+    for (const it of goodItems) {
+      zip.file(it.name, it.file);
+    }
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'muhurat-good-photos.zip';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    zipBtn.disabled = false;
+  });
+
+  function showApp() {
+    gate.hidden = true;
+    appEl.hidden = false;
+    applyMachineLimitsToUI();
+    render();
+  }
+
+  function showGate(clearAuth = false) {
+    if (clearAuth) localStorage.removeItem(STORAGE.auth);
+    appEl.hidden = true;
+    gate.hidden = false;
+    gatePass.value = '';
+    gateError.textContent = '';
+  }
+
+  gateForm.addEventListener('submit', e => {
+    e.preventDefault();
+    if (gatePass.value === getStoredPassword()) {
+      localStorage.setItem(STORAGE.auth, '1');
+      showApp();
+    } else {
+      gateError.textContent = 'Incorrect password.';
+    }
+  });
+
+  // Lock & Forget login ONLY clear auth — they intentionally preserve STORAGE.limits
+  lockBtn.addEventListener('click', () => showGate(false));
+  adminLogoutBtn.addEventListener('click', () => {
+    adminModal.close();
+    showGate(true);
+  });
+
+  adminBtn.addEventListener('click', () => {
+    const defs = getAdminDefaults();
+    defBlurInput.value = String(defs.blur);
+    defDarkInput.value = String(defs.dark);
+    newAdminPassInput.value = '';
+    adminModal.showModal();
+  });
+
+  saveAdminDefaultsBtn.addEventListener('click', () => {
+    const nextDefaults = {
+      blur: clamp(defBlurInput.value, 0, 600, DEFAULT_LIMITS.blur),
+      dark: clamp(defDarkInput.value, 0, 120, DEFAULT_LIMITS.dark)
+    };
+    writeJSON(STORAGE.defaults, nextDefaults);
+    // Also update current machine's saved limits to the newly saved defaults
+    saveMachineLimits(nextDefaults.blur, nextDefaults.dark);
+    applyMachineLimitsToUI();
+    render();
+    adminModal.close();
+  });
+
+  changeAdminPassBtn.addEventListener('click', () => {
+    const nextPass = (newAdminPassInput.value || '').trim();
+    if (nextPass.length < 4) {
+      alert('Password must be at least 4 characters.');
+      return;
+    }
+    localStorage.setItem(STORAGE.pass, nextPass);
+    newAdminPassInput.value = '';
+    alert('Admin password updated.');
+  });
+
+  closeAdminBtn.addEventListener('click', () => adminModal.close());
+
+  if (localStorage.getItem(STORAGE.auth) === '1') {
+    showApp();
+  } else {
+    showGate(false);
+  }
+})();
