@@ -30,14 +30,14 @@ function analyze(data, w, h) {
       lapSq += lap * lap;
       lapCount++;
 
-      const gx = (lum[idx + 1] - lum[idx - 1]) * 0.5;
-      const gy = (lum[idx + w] - lum[idx - w]) * 0.5;
+      const gx = Math.abs(lum[idx + 1] - lum[idx - 1]) * 0.5;
+      const gy = Math.abs(lum[idx + w] - lum[idx - w]) * 0.5;
       const g = Math.hypot(gx, gy);
       gradSum += g;
 
       // Compare 1px gradient against wider 2px/4px edge falloff for off-focus blur
-      const gxWide = (lum[idx + 2] - lum[idx - 2]) * 0.25;
-      const gyWide = (lum[idx + w * 2] - lum[idx - w * 2]) * 0.25;
+      const gxWide = Math.abs(lum[idx + 2] - lum[idx - 2]) * 0.25;
+      const gyWide = Math.abs(lum[idx + w * 2] - lum[idx - w * 2]) * 0.25;
       const gWide = Math.hypot(gxWide, gyWide);
 
       if (gWide > 6) {
