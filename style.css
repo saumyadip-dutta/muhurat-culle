@@ -1,12 +1,12 @@
 :root {
-  --bg: #0f1115;
-  --panel: #171a21;
-  --panel-2: #1f2430;
-  --text: #eef2f7;
-  --muted: #9aa4b2;
-  --line: #2c3342;
-  --accent: #4f8cff;
-  --accent-hover: #3b78f0;
+  --bg: #0f131a;
+  --panel: #181e29;
+  --panel-2: #222b3a;
+  --text: #eef3fa;
+  --muted: #a3b0c2;
+  --line: #2f3b4f;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
   --good: #22c55e;
   --eyes: #f59e0b;
   --blur: #38bdf8;
@@ -32,24 +32,22 @@ body {
   display: none !important;
 }
 
-/* Password Gate / Login Screen */
+/* Password Gate */
 .gate {
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: radial-gradient(circle at top, #1b2232 0%, var(--bg) 65%);
 }
 
 .gate-card {
   width: 100%;
-  max-width: 390px;
+  max-width: 380px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 24px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
 }
 
 .gate-card h1,
@@ -59,10 +57,9 @@ body {
 }
 
 .gate-card p {
-  margin: 0 0 16px;
+  margin: 0 0 14px;
   font-size: 13px;
   color: var(--muted);
-  line-height: 1.5;
 }
 
 .gate-form {
@@ -89,23 +86,16 @@ input[type="number"] {
   border-radius: 8px;
   padding: 9px 11px;
   font-size: 14px;
-  outline: none;
-}
-
-input[type="password"]:focus,
-input[type="text"]:focus,
-input[type="number"]:focus {
-  border-color: var(--accent);
 }
 
 .error-text {
   min-height: 18px;
   font-size: 12px;
-  color: var(--removed);
+  color: #fca5a5;
   margin-top: 6px;
 }
 
-/* Main App Shell */
+/* App Shell */
 .app {
   min-height: 100vh;
   display: flex;
@@ -117,22 +107,15 @@ input[type="number"]:focus {
   top: 0;
   z-index: 20;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: 10px;
-  padding: 11px 16px;
-  background: rgba(15, 17, 21, 0.95);
+  padding: 12px 16px;
+  background: rgba(15, 19, 26, 0.96);
   border-bottom: 1px solid var(--line);
   backdrop-filter: blur(8px);
 }
 
-.brand {
-  font-weight: 700;
-  font-size: 16px;
-  letter-spacing: 0.2px;
-  margin-right: 4px;
-}
-
+.topbar-row,
 .controls,
 .sliders {
   display: flex;
@@ -141,22 +124,22 @@ input[type="number"]:focus {
   gap: 8px;
 }
 
-.sliders label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 5px 9px;
+.brand {
+  font-weight: 700;
+  font-size: 18px;
+  margin-right: 8px;
+  white-space: nowrap;
 }
 
-.sliders input[type="range"] {
-  width: 88px;
-  accent-color: var(--accent);
+/* Hide raw file inputs inside label.btn if present */
+label.btn {
+  position: relative;
+  overflow: hidden;
   cursor: pointer;
+}
+
+label.btn input[type="file"] {
+  display: none;
 }
 
 .btn {
@@ -173,13 +156,13 @@ input[type="number"]:focus {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  text-decoration: none;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn:hover:not(:disabled) {
   background: var(--panel-2);
-  border-color: #414b61;
+  border-color: #495a77;
 }
 
 .btn.primary {
@@ -190,7 +173,6 @@ input[type="number"]:focus {
 
 .btn.primary:hover:not(:disabled) {
   background: var(--accent-hover);
-  border-color: var(--accent-hover);
 }
 
 .btn.active {
@@ -204,10 +186,6 @@ input[type="number"]:focus {
   color: #fca5a5;
 }
 
-.btn.danger:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.16);
-}
-
 .btn.sm {
   padding: 4px 8px;
   font-size: 11px;
@@ -219,10 +197,31 @@ input[type="number"]:focus {
   cursor: not-allowed;
 }
 
-/* Filter Tabs & Status */
+/* Sliders */
+.sliders label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+
+.sliders input[type="range"] {
+  width: 110px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Filter Bar */
 .filters {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   padding: 12px 16px 0;
 }
@@ -236,7 +235,7 @@ input[type="number"]:focus {
 /* Compact Thumbnail Grid */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 12px;
   padding: 0 16px 32px;
   align-items: start;
@@ -257,29 +256,17 @@ input[type="number"]:focus {
   width: 100%;
   height: 140px;
   object-fit: cover;
-  background: #090b0e;
+  background: #0b0e14;
   cursor: pointer;
 }
 
-.card.tag-good {
-  border-color: rgba(34, 197, 94, 0.6);
-}
-
-.card.tag-eyes {
-  border-color: rgba(245, 158, 11, 0.7);
-}
-
-.card.tag-blur {
-  border-color: rgba(56, 189, 248, 0.7);
-}
-
-.card.tag-dark {
-  border-color: rgba(168, 85, 247, 0.7);
-}
-
+.card.tag-good { border-color: rgba(34, 197, 94, 0.65); }
+.card.tag-eyes { border-color: rgba(245, 158, 11, 0.75); }
+.card.tag-blur { border-color: rgba(56, 189, 248, 0.75); }
+.card.tag-dark { border-color: rgba(168, 85, 247, 0.75); }
 .card.tag-removed {
   opacity: 0.55;
-  border-color: rgba(239, 68, 68, 0.75);
+  border-color: rgba(239, 68, 68, 0.8);
 }
 
 .meta {
@@ -306,12 +293,12 @@ input[type="number"]:focus {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 5px;
   padding: 0 10px 10px;
-  flex-wrap: wrap;
 }
 
-/* Dialogs: Viewer & Admin Modal */
+/* Dialogs */
 dialog {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -320,7 +307,6 @@ dialog {
   max-width: min(94vw, 1120px);
   width: 100%;
   padding: 16px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
 }
 
 dialog::backdrop {
@@ -370,7 +356,7 @@ dialog::backdrop {
   max-height: 72vh;
   margin: 0 auto 12px;
   object-fit: contain;
-  background: #090b0e;
+  background: #0b0e14;
   border-radius: 8px;
 }
 
@@ -389,10 +375,6 @@ dialog::backdrop {
 }
 
 @media (max-width: 640px) {
-  .topbar {
-    padding: 10px 12px;
-  }
-
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
     gap: 9px;
@@ -404,7 +386,7 @@ dialog::backdrop {
   }
 
   .sliders input[type="range"] {
-    width: 72px;
+    width: 80px;
   }
 
   .modal-row {
