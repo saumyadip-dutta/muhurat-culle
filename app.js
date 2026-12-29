@@ -10,24 +10,40 @@ const DEFAULT_ADMIN_PASS = 'muhurat2026';
 const CONCURRENCY = 4;
 
 let photos = [], filter = 'all', current = null, list = [], bigUrl = '', generation = 0, zipping = false;
-let pending = 0, activeWorkers = 0, uploadQueue = [], isAdminUnlocked = false;
+let pending = 0, activeWorkers = 0, uploadQueue = [], isAuthed = false;
 
-const isDark = p => !p.failed && !p.keep && p.bright < +$('dark').value;
-const isBlurry = p => !p.failed && !p.keep && p.sharp < +$('blur').value;
-const isGood = p => !p.removed && !p.failed && !isDark(p) && !isBlurry(p);
-
-const match = {
-  all: p => !p.removed,
-  good: isGood,
-  blurry: p => !p.removed && isBlurry(p),
-  dark: p => !p.removed && isDark(p),
-  failed: p => !p.removed && p.failed,
-  removed: p => p.removed
+const stateOf = p => {
+  if (p.removed || p.override === 'removed') return 'removed';
+  if (p.override === 'good') return 'good';
+  if (p.override === 'blur') return 'blurry';
+  if (p.override === 'dark') return 'dark';
+  if (p.failed) return 'failed';
+  const dark = p.bright < +$('dark').value;
+  const blur = p.sharp < +$('blur').value;
+  if (dark && blur) return 'blurry';
+  if (blur) return 'blurry';
+  if (dark) return 'dark';
+  return 'good';
 };
 
-const label = p => p.removed ? 'Removed'
-  : p.failed ? 'Unreadable'
-  : [isDark(p) && 'Too dark', isBlurry(p) && 'Blurry'].filter(Boolean).join(', ') || (p.keep ? 'Good (Kept)' : 'Good');
+const isGood = p => stateOf(p) === 'good';
+const match = {
+  all: p => stateOf(p) !== 'removed',
+  good: p => stateOf(p) === 'good',
+  blurry: p => stateOf(p) === 'blurry',
+  dark: p => stateOf(p) === 'dark',
+  failed: p => stateOf(p) === 'failed',
+  removed: p => stateOf(p) === 'removed'
+};
+
+const label = p => {
+  const s = stateOf(p);
+  if (s === 'removed') return 'Removed';
+  if (s === 'failed') return 'Unreadable';
+  if (s === 'blurry') return p.override === 'blur' ? 'Blurry (Manual)' : 'Blurry';
+  if (s === 'dark') return p.override === 'dark' ? 'Dark (Manual)' : 'Dark';
+  return p.override === 'good' ? 'Good (Manual)' : 'Good';
+};
 
 const status = text => { const el = $('status'); if (el) el.textContent = text; };
 
@@ -37,62 +53,66 @@ async function sha256(text) {
   return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function initAdmin() {
+function applyGate() {
+  $('gate').hidden = isAuthed;
+  $('app').hidden = !isAuthed;
+}
+
+async function initAuthAndDefaults() {
   if (!localStorage.getItem(ADMIN_PASS_HASH_KEY)) {
     localStorage.setItem(ADMIN_PASS_HASH_KEY, await sha256(DEFAULT_ADMIN_PASS));
   }
   const savedHash = localStorage.getItem(ADMIN_PASS_HASH_KEY);
   const authedHash = localStorage.getItem(ADMIN_AUTH_KEY);
-  isAdminUnlocked = Boolean(savedHash && authedHash && savedHash === authedHash);
+  isAuthed = Boolean(savedHash && authedHash && savedHash === authedHash);
 
   const savedBlur = localStorage.getItem(DEF_BLUR_KEY);
   const savedDark = localStorage.getItem(DEF_DARK_KEY);
-  if (savedBlur !== null && $('blur')) $('blur').value = savedBlur;
-  if (savedDark !== null && $('dark')) $('dark').value = savedDark;
+  if (savedBlur !== null) $('blur').value = savedBlur;
+  if (savedDark !== null) $('dark').value = savedDark;
 
-  syncAdminUI();
+  applyGate();
 }
 
-function syncAdminUI() {
-  const btn = $('adminBtn');
-  if (btn) btn.textContent = isAdminUnlocked ? 'Admin (Unlocked)' : 'Admin';
-
-  const loginBox = $('adminLoginBox');
-  const panelBox = $('adminPanelBox');
-  if (loginBox) loginBox.hidden = isAdminUnlocked;
-  if (panelBox) panelBox.hidden = !isAdminUnlocked;
-
-  if ($('defBlur')) $('defBlur').value = localStorage.getItem(DEF_BLUR_KEY) ?? $('blur').value;
-  if ($('defDark')) $('defDark').value = localStorage.getItem(DEF_DARK_KEY) ?? $('dark').value;
-}
-
-function openAdminModal() {
-  syncAdminUI();
-  const dlg = $('adminModal');
-  if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
-}
-
-async function handleAdminLogin(e) {
+async function handleGateSubmit(e) {
   e.preventDefault();
-  const input = $('adminPass');
-  const pass = input ? input.value : '';
+  const pass = $('gatePass').value;
   const hash = await sha256(pass);
   const savedHash = localStorage.getItem(ADMIN_PASS_HASH_KEY);
   if (hash === savedHash) {
     localStorage.setItem(ADMIN_AUTH_KEY, hash);
-    isAdminUnlocked = true;
-    if (input) input.value = '';
-    syncAdminUI();
-    status('Admin unlocked & remembered in this browser.');
+    isAuthed = true;
+    $('gatePass').value = '';
+    $('gateError').textContent = '';
+    applyGate();
+    render();
   } else {
-    status('Wrong admin password.');
+    $('gateError').textContent = 'Incorrect password.';
   }
 }
 
-function handleAdminSaveDefaults() {
-  if (!isAdminUnlocked) return;
-  const b = Math.max(0, Math.min(600, +($('defBlur')?.value ?? $('blur').value) || 0));
-  const d = Math.max(0, Math.min(120, +($('defDark')?.value ?? $('dark').value) || 0));
+function lockSession() {
+  if ($('viewer').open) $('viewer').close();
+  if ($('adminModal').open) $('adminModal').close();
+  isAuthed = false;
+  applyGate();
+}
+
+function forgetLogin() {
+  localStorage.removeItem(ADMIN_AUTH_KEY);
+  lockSession();
+}
+
+function openAdminModal() {
+  if (!isAuthed) return;
+  $('defBlur').value = localStorage.getItem(DEF_BLUR_KEY) ?? $('blur').value;
+  $('defDark').value = localStorage.getItem(DEF_DARK_KEY) ?? $('dark').value;
+  $('adminModal').showModal();
+}
+
+function saveAdminDefaults() {
+  const b = Math.max(0, Math.min(600, +$('defBlur').value || 0));
+  const d = Math.max(0, Math.min(120, +$('defDark').value || 0));
   localStorage.setItem(DEF_BLUR_KEY, String(b));
   localStorage.setItem(DEF_DARK_KEY, String(d));
   $('blur').value = String(b);
@@ -101,10 +121,9 @@ function handleAdminSaveDefaults() {
   status(`Saved default limits: Blur ${b}, Dark ${d}.`);
 }
 
-async function handleAdminChangePass() {
-  if (!isAdminUnlocked) return;
-  const nextPass = $('newAdminPass')?.value?.trim();
-  if (!nextPass || nextPass.length < 4) {
+async function changeAdminPass() {
+  const nextPass = $('newAdminPass').value.trim();
+  if (nextPass.length < 4) {
     status('New password must be at least 4 characters.');
     return;
   }
@@ -115,22 +134,14 @@ async function handleAdminChangePass() {
   status('Admin password updated & remembered.');
 }
 
-function handleAdminLogout() {
-  localStorage.removeItem(ADMIN_AUTH_KEY);
-  isAdminUnlocked = false;
-  syncAdminUI();
-  status('Admin locked.');
-}
-
-function markGood(photo) {
+function setOverride(photo, mode) {
   if (!photo) return;
-  photo.keep = true;
-  photo.removed = false;
-  photo.failed = false;
+  photo.override = mode;
+  photo.removed = mode === 'removed';
 }
 
 async function load(file) {
-  const p = { file, name: file.name, removed: false, keep: false, failed: false, bright: 0, sharp: 0, thumb: '' };
+  const p = { file, name: file.name, removed: false, override: null, failed: false, bright: 0, sharp: 0, thumb: '' };
   try {
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
     const draw = max => {
@@ -179,6 +190,7 @@ function pumpQueue() {
 }
 
 function add(fileList) {
+  if (!isAuthed) return;
   const files = [...fileList].filter(f => !f.name.startsWith('.') &&
     (f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)));
   if (!files.length) {
@@ -191,7 +203,17 @@ function add(fileList) {
   pumpQueue();
 }
 
+function makeMiniBtn(text, cls, onClick) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `btn mini ${cls}`;
+  btn.textContent = text;
+  btn.onclick = e => { e.stopPropagation(); onClick(); };
+  return btn;
+}
+
 function render() {
+  if (!isAuthed) return;
   $('blurOut').value = $('blur').value;
   $('darkOut').value = $('dark').value;
 
@@ -205,8 +227,9 @@ function render() {
 
   const filtered = photos.filter(match[filter]);
   $('grid').replaceChildren(...filtered.map(p => {
+    const st = stateOf(p);
     const card = document.createElement('div');
-    card.className = 'card' + (p.removed ? ' removed' : isGood(p) ? '' : ' flag');
+    card.className = 'card' + (st === 'removed' ? ' removed' : st === 'good' ? '' : ' flag');
     card.title = p.name;
 
     const openBtn = document.createElement('button');
@@ -228,21 +251,14 @@ function render() {
       $('viewer').showModal();
     };
 
-    card.append(openBtn);
+    const actions = document.createElement('div');
+    actions.className = 'card-actions';
+    if (st !== 'good') actions.append(makeMiniBtn('Good', 'ok-btn', () => { setOverride(p, 'good'); render(); }));
+    if (st !== 'blurry') actions.append(makeMiniBtn('Blur', 'warn-btn', () => { setOverride(p, 'blur'); render(); }));
+    if (st !== 'dark') actions.append(makeMiniBtn('Dark', 'warn-btn', () => { setOverride(p, 'dark'); render(); }));
+    if (p.override) actions.append(makeMiniBtn('Auto', 'auto-btn', () => { setOverride(p, null); render(); }));
 
-    if (!isGood(p)) {
-      const goodBtn = document.createElement('button');
-      goodBtn.type = 'button';
-      goodBtn.className = 'btn mini keep-btn';
-      goodBtn.textContent = 'Good';
-      goodBtn.onclick = e => {
-        e.stopPropagation();
-        markGood(p);
-        render();
-      };
-      card.append(goodBtn);
-    }
-
+    card.append(openBtn, actions);
     return card;
   }));
 
@@ -269,8 +285,10 @@ function act(name) {
   if (!current) return;
   const i = list.indexOf(current);
   if (name === 'prev') return show(list[Math.max(0, i - 1)]);
-  if (name === 'keep') { markGood(current); }
-  if (name === 'remove') current.removed = !current.removed;
+  if (name === 'good') setOverride(current, 'good');
+  if (name === 'blur') setOverride(current, 'blur');
+  if (name === 'dark') setOverride(current, 'dark');
+  if (name === 'remove') setOverride(current, current.removed ? null : 'removed');
   render();
   const nextList = photos.filter(match[filter]);
   list = nextList;
@@ -324,6 +342,14 @@ async function downloadZip() {
   }
 }
 
+$('gateForm').onsubmit = handleGateSubmit;
+$('lockBtn').onclick = lockSession;
+$('adminBtn').onclick = openAdminModal;
+$('saveAdminDefaults').onclick = saveAdminDefaults;
+$('changeAdminPass').onclick = changeAdminPass;
+$('adminLogout').onclick = forgetLogin;
+$('closeAdmin').onclick = () => $('adminModal').close();
+
 for (const id of ['files', 'folder']) $(id).onchange = e => { add(e.target.files); e.target.value = ''; };
 $('blur').oninput = $('dark').oninput = render;
 $('zip').onclick = downloadZip;
@@ -345,15 +371,8 @@ $('viewer').onclick = e => { if (e.target.dataset.act) act(e.target.dataset.act)
 document.addEventListener('keydown', e => {
   if (!$('viewer').open || e.ctrlKey || e.metaKey || e.altKey) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const name = { ArrowLeft: 'prev', ArrowRight: 'next', k: 'keep', x: 'remove', Delete: 'remove' }[key];
+  const name = { ArrowLeft: 'prev', ArrowRight: 'next', k: 'good', b: 'blur', d: 'dark', x: 'remove', Delete: 'remove' }[key];
   if (name) { e.preventDefault(); act(name); }
 });
 
-if ($('adminBtn')) $('adminBtn').onclick = openAdminModal;
-if ($('adminLoginForm')) $('adminLoginForm').onsubmit = handleAdminLogin;
-if ($('saveAdminDefaults')) $('saveAdminDefaults').onclick = handleAdminSaveDefaults;
-if ($('changeAdminPass')) $('changeAdminPass').onclick = handleAdminChangePass;
-if ($('adminLogout')) $('adminLogout').onclick = handleAdminLogout;
-if ($('closeAdmin')) $('closeAdmin').onclick = () => $('adminModal')?.close();
-
-initAdmin().then(render);
+initAuthAndDefaults().then(render);
